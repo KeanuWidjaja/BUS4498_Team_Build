@@ -1,0 +1,68 @@
+{
+  "synthetic": true,
+  "request_id": "EX-003",
+  "status": "drafted",
+  "hold_reasons": [],
+  "failure_note": null,
+  "currency": "USD",
+  "available_funds": 900,
+  "reserve_percent": 10,
+  "spending_limit": 810,
+  "options": [
+    {
+      "id": "A",
+      "name": "Jerseys with fee buffer and printed forms",
+      "summary": "Orders 30 jerseys with an 18% shipping-and-setup buffer and prints order forms.",
+      "allocations": [
+        {"event": "Club jerseys order", "category": "Clothing & Merch", "amount": 660, "funding_source": null, "basis": "supplied", "is_estimate": true, "note": "30 jerseys at the vendor's $22 quote, an estimate until ordered."},
+        {"event": "Club jerseys order", "category": "Clothing & Merch", "amount": 119, "funding_source": null, "basis": "lesson", "is_estimate": true, "note": "Estimate: shipping and setup fees at 18% of the quote (lesson L-012)."},
+        {"event": "Club jerseys order", "category": "Marketing", "amount": 30, "funding_source": null, "basis": "supplied", "is_estimate": false, "note": "As requested."}
+      ],
+      "total": 809,
+      "unallocated": 1,
+      "over_limit": false,
+      "over_funds": false,
+      "shortfall": 0,
+      "needs_treasurer_signoff": false,
+      "assumptions": [
+        {"text": "There is no past spending for jerseys, so amounts rest on the vendor's quote (estimate).", "basis": "estimate", "is_estimate": true},
+        {"text": "Fees run about 18% above the quote, as on the Fall 2026 shirt order (lesson L-012, estimate).", "basis": "lesson", "is_estimate": true}
+      ],
+      "gains": ["All 30 members get a jersey, the stated priority, with room for the fees seen on the last clothing order.", "Printed order forms are funded."],
+      "underfunded": [
+        {"item": "Spare jerseys or size exchanges", "gap_amount": null, "note": "No money for extras; only $1 stays under the limit."}
+      ]
+    },
+    {
+      "id": "B",
+      "name": "Jerseys with fee buffer and one spare",
+      "summary": "Orders 31 jerseys (one spare) with the same 18% fee buffer and skips printed forms.",
+      "allocations": [
+        {"event": "Club jerseys order", "category": "Clothing & Merch", "amount": 682, "funding_source": null, "basis": "estimate", "is_estimate": true, "note": "Estimate: 31 jerseys at the vendor's $22 quote."},
+        {"event": "Club jerseys order", "category": "Clothing & Merch", "amount": 123, "funding_source": null, "basis": "lesson", "is_estimate": true, "note": "Estimate: shipping and setup fees at 18% of the quote (lesson L-012)."}
+      ],
+      "total": 805,
+      "unallocated": 5,
+      "over_limit": false,
+      "over_funds": false,
+      "shortfall": 0,
+      "needs_treasurer_signoff": false,
+      "assumptions": [
+        {"text": "There is no past spending for jerseys, so amounts rest on the vendor's quote (estimate).", "basis": "estimate", "is_estimate": true},
+        {"text": "Fees run about 18% above the quote (lesson L-012, estimate).", "basis": "lesson", "is_estimate": true},
+        {"text": "Members can order through a free online form instead of printed forms.", "basis": "adjusted", "is_estimate": false}
+      ],
+      "gains": ["Every member gets a jersey and one spare covers a wrong size or a late sign-up."],
+      "underfunded": [
+        {"item": "Printed order forms", "gap_amount": 30, "note": "Not funded; requested $30."}
+      ]
+    }
+  ],
+  "lessons_applied": ["L-012"],
+  "unresolved": [
+    "There is no past spending for jerseys; the reviewer may want the vendor's written quote before approving either option."
+  ],
+  "notes_for_reviewer": [
+    "Lesson L-012 (Fall 2026 shirts, about 18% over quote) was applied as a fee buffer in both options."
+  ]
+}

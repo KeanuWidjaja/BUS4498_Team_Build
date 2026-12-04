@@ -1,0 +1,34 @@
+{
+  "synthetic": true,
+  "request_id": "EX-003",
+  "currency": "USD",
+  "available_funds": 900,
+  "funds_confirmed_by_treasurer": true,
+  "funds_note": "MADE-UP. Money Mastersheet last updated 2027-03-02; treasurer confirmed $900 in the app on 2027-03-02.",
+  "reserve_percent": 10,
+  "categories": ["Food", "Decorations", "Clothing & Merch", "Venue & Equipment", "Supplies", "Marketing", "Other"],
+  "priorities": ["Every paid member gets a jersey"],
+  "rule_checks": {
+    "category_share_caps_percent": {"Decorations": 15},
+    "per_event_review_threshold": 1500
+  },
+  "events": [
+    {
+      "name": "Club jerseys order",
+      "date": "2027-03-20",
+      "cultural_event": false,
+      "expected_attendance": null,
+      "needs": [
+        {"category": "Clothing & Merch", "requested_amount": 660, "note": "30 jerseys at the vendor's quote of $22 each"},
+        {"category": "Marketing", "requested_amount": 30, "note": "Printed order forms"}
+      ]
+    }
+  ],
+  "comparison": [
+    {"event": "Club jerseys order", "category": "Clothing & Merch", "planned": 660, "past": null, "past_source": null, "note": "No past spending recorded for jerseys.", "is_estimate": true},
+    {"event": "Club jerseys order", "category": "Marketing", "planned": 30, "past": null, "past_source": null, "note": "No past spending recorded.", "is_estimate": true}
+  ],
+  "lessons": [
+    {"id": "L-012", "topic": "Clothing & Merch", "lesson": "Clothing orders came in about 18% above the vendor's quote because of shipping and setup fees; include a fee estimate.", "learned_from": "Post-event review, Fall 2026 shirts (MADE-UP)"}
+  ]
+}

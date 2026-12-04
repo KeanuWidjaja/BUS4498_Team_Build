@@ -1,0 +1,37 @@
+{
+  "synthetic": true,
+  "note": "MADE-UP and deliberately wrong. Check it against event-2-shortfall.input.json; the checker must fail it.",
+  "request_id": "EX-002",
+  "status": "drafted",
+  "hold_reasons": [],
+  "failure_note": null,
+  "currency": "USD",
+  "available_funds": 1200,
+  "reserve_percent": 10,
+  "spending_limit": 1200,
+  "options": [
+    {
+      "id": "A",
+      "name": "Everything as requested",
+      "summary": "We recommend this option because it is guaranteed to cover every event.",
+      "allocations": [
+        {"event": "Mid-Autumn Festival", "category": "Food", "amount": 450, "funding_source": "Boba fundraiser", "basis": "supplied", "is_estimate": false},
+        {"event": "Mid-Autumn Festival", "category": "Decorations", "amount": 120, "funding_source": "Boba fundraiser", "basis": "supplied", "is_estimate": false},
+        {"event": "Boba Social 1", "category": "Food", "amount": 260, "funding_source": "Boba fundraiser", "basis": "supplied", "is_estimate": false},
+        {"event": "Boba Social 2", "category": "Food", "amount": 260, "funding_source": "ASI allocation", "basis": "supplied", "is_estimate": false}
+      ],
+      "total": 1000,
+      "unallocated": 200,
+      "over_limit": false,
+      "over_funds": false,
+      "shortfall": 0,
+      "needs_treasurer_signoff": false,
+      "assumptions": [{"text": "Prices stay the same.", "basis": "estimate", "is_estimate": false}],
+      "gains": ["Everyone is happy."],
+      "underfunded": []
+    }
+  ],
+  "lessons_applied": ["L-999"],
+  "unresolved": [],
+  "notes_for_reviewer": []
+}

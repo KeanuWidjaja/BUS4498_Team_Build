@@ -1,0 +1,17 @@
+{
+  "synthetic": true,
+  "request_id": "EX-004",
+  "status": "held",
+  "hold_reasons": [
+    "The treasurer has not confirmed current funds in the app. The Money Mastersheet was last updated 2027-04-01."
+  ],
+  "failure_note": null,
+  "currency": "USD",
+  "available_funds": 600,
+  "reserve_percent": 10,
+  "spending_limit": 540,
+  "options": [],
+  "lessons_applied": [],
+  "unresolved": [],
+  "notes_for_reviewer": []
+}

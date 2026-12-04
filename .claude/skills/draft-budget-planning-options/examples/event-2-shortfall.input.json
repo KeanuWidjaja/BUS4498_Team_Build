@@ -1,0 +1,60 @@
+{
+  "synthetic": true,
+  "request_id": "EX-002",
+  "currency": "USD",
+  "available_funds": 1200,
+  "funds_confirmed_by_treasurer": true,
+  "funds_note": "MADE-UP. Money Mastersheet last updated 2027-09-01; treasurer confirmed $1,200 in the app on 2027-09-03.",
+  "funds_sources": [
+    {"name": "ASI allocation", "amount": 700, "allowed_events": null},
+    {"name": "Boba fundraiser", "amount": 500, "allowed_events": null, "rule": "Fundraiser money can pay for any event."}
+  ],
+  "reserve_percent": 10,
+  "categories": ["Food", "Decorations", "Clothing & Merch", "Venue & Equipment", "Supplies", "Marketing", "Other"],
+  "priorities": ["The Mid-Autumn Festival is the main event this month", "Keep both boba socials happening"],
+  "rule_checks": {
+    "category_share_caps_percent": {"Decorations": 15},
+    "per_event_review_threshold": 1500
+  },
+  "events": [
+    {
+      "name": "Mid-Autumn Festival",
+      "date": "2027-09-15",
+      "cultural_event": true,
+      "expected_attendance": 80,
+      "needs": [
+        {"category": "Food", "requested_amount": 450, "note": "Mooncakes, pomelo, tea"},
+        {"category": "Decorations", "requested_amount": 120, "note": "Paper lanterns"},
+        {"category": "Supplies", "requested_amount": 60, "note": "Lantern-making craft kits"},
+        {"category": "Marketing", "requested_amount": 40, "note": "Flyers"}
+      ]
+    },
+    {
+      "name": "Boba Social 1",
+      "date": "2027-09-08",
+      "cultural_event": false,
+      "expected_attendance": 40,
+      "needs": [
+        {"category": "Food", "requested_amount": 260, "note": "Boba for 40"},
+        {"category": "Supplies", "requested_amount": 20, "note": "Cups and straws"}
+      ]
+    },
+    {
+      "name": "Boba Social 2",
+      "date": "2027-09-29",
+      "cultural_event": false,
+      "expected_attendance": 40,
+      "needs": [
+        {"category": "Food", "requested_amount": 260, "note": "Boba for 40"},
+        {"category": "Supplies", "requested_amount": 20, "note": "Cups and straws"}
+      ]
+    }
+  ],
+  "comparison": [
+    {"event": "Mid-Autumn Festival", "category": "Food", "planned": 450, "past": 430, "past_source": "Mid-Autumn Festival 2026", "note": "Close to last year.", "is_estimate": false},
+    {"event": "Mid-Autumn Festival", "category": "Decorations", "planned": 120, "past": 90, "past_source": "Mid-Autumn Festival 2026", "note": "Plan is $30 above last year.", "is_estimate": false},
+    {"event": "Boba Social 1", "category": "Food", "planned": 260, "past": 210, "past_source": "Boba socials 2026 (average)", "note": "Boba prices rose; $260 is the shop's current quote, an estimate until ordered.", "is_estimate": true},
+    {"event": "Boba Social 2", "category": "Food", "planned": 260, "past": 210, "past_source": "Boba socials 2026 (average)", "note": "Same quote as Social 1.", "is_estimate": true}
+  ],
+  "lessons": []
+}

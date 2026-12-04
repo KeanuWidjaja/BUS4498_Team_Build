@@ -1,0 +1,38 @@
+{
+  "synthetic": true,
+  "request_id": "EX-001",
+  "currency": "USD",
+  "available_funds": 2400,
+  "funds_confirmed_by_treasurer": true,
+  "funds_note": "MADE-UP. Money Mastersheet last updated 2027-01-20; treasurer confirmed $2,400 in the app on 2027-01-22.",
+  "reserve_percent": 10,
+  "categories": ["Food", "Decorations", "Clothing & Merch", "Venue & Equipment", "Supplies", "Marketing", "Other"],
+  "priorities": ["Enough food for everyone who comes", "Keep the event looking festive"],
+  "rule_checks": {
+    "category_share_caps_percent": {"Decorations": 15},
+    "per_event_review_threshold": 1500
+  },
+  "events": [
+    {
+      "name": "Lunar New Year Night Market",
+      "date": "2027-02-13",
+      "cultural_event": true,
+      "expected_attendance": 140,
+      "needs": [
+        {"category": "Food", "requested_amount": 1150, "note": "Dumplings, scallion pancakes, tea"},
+        {"category": "Decorations", "requested_amount": 300, "note": "Red lanterns and banners"},
+        {"category": "Venue & Equipment", "requested_amount": 250, "note": "Plaza reservation and speaker rental"},
+        {"category": "Supplies", "requested_amount": 150, "note": "Plates, utensils, napkins"},
+        {"category": "Marketing", "requested_amount": 80, "note": "Flyers"}
+      ]
+    }
+  ],
+  "comparison": [
+    {"event": "Lunar New Year Night Market", "category": "Food", "planned": 1150, "past": 1050, "past_source": "Night Market 2026 (120 attendees)", "note": "Last year cost $8.75 per person. At 140 expected attendees that is about $1,225, an estimate.", "is_estimate": true},
+    {"event": "Lunar New Year Night Market", "category": "Decorations", "planned": 300, "past": 340, "past_source": "Night Market 2026", "note": "Last year went $40 over its $300 plan.", "is_estimate": false},
+    {"event": "Lunar New Year Night Market", "category": "Venue & Equipment", "planned": 250, "past": 250, "past_source": "Night Market 2026", "note": "Same fee as last year.", "is_estimate": false},
+    {"event": "Lunar New Year Night Market", "category": "Supplies", "planned": 150, "past": 120, "past_source": "Night Market 2026", "note": "Plan is $30 above last year.", "is_estimate": false},
+    {"event": "Lunar New Year Night Market", "category": "Marketing", "planned": 80, "past": 60, "past_source": "Night Market 2026", "note": "Plan is $20 above last year.", "is_estimate": false}
+  ],
+  "lessons": []
+}

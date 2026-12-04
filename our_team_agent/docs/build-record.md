@@ -24,7 +24,7 @@ Internal record for the BudgetPilot build (build-agent-from-specs skill). It hol
 ## Supabase readiness
 
 - Project in the hosting plan: `https://uaultozpzbnppqwpjvuo.supabase.co`. Found through the Supabase connection as project "BUS4498_Team_Build" (ref `uaultozpzbnppqwpjvuo`, us-east-1).
-- Status on 2026-12-03: **INACTIVE (paused).** It must be restored (by the team in the dashboard, or by Claude with their OK) before any database or function work.
+- Status on 2026-12-03: INACTIVE (paused). Keanu authorized a restore on 2026-12-04; when Claude called restore, the project was already ACTIVE_HEALTHY. Verified 2026-12-04: ACTIVE_HEALTHY, no tables in `public`, no Edge Functions.
 
 ## The plans
 
@@ -75,8 +75,8 @@ Internal record for the BudgetPilot build (build-agent-from-specs skill). It hol
 |---|---|---|
 | Q5 | ~~Add the mastersheet to the hosting plan~~ | **Done 2026-12-04:** read-only, Confidential, sign-in (OAuth) |
 | Q6 | ~~Memory plan source for funds and actuals~~ | **Done 2026-12-04:** memory #2 and #3 read from the sheet; new #5 for the agent's own records |
-| Q7 | Do Venmo screenshots and receipt uploads stay, now that the sheet holds reimbursements and spending? If they stay, instructor approval is needed before real ones | Stage 2 |
-| Q8 | Task-skill choice (T5 recommended): create, choose another task, or skip | Stage 1A |
+| Q7 | Uploads | **Answered 2026-12-04: drop Venmo screenshots.** Calendar photos and receipts stay. `hosting-plan.md` "Files people upload" still lists Venmo screenshots; the team will remove it in the Kit. Made-up images while building; real receipts only after instructor OK if they show payment details |
+| Q8 | Task-skill choice | **Answered 2026-12-04: create a skill for T5 · Draft budget planning options** |
 
 ## Stage status and decisions
 
@@ -86,8 +86,8 @@ Internal record for the BudgetPilot build (build-agent-from-specs skill). It hol
 | Specification summary and user confirmation | Done | Summary with P1–P15 shown 2026-12-03 | Q1–Q4 |
 | Optional specification revisions | Not applicable | User chose "use as written" | |
 | Confirmed local source baseline recorded | Done | `3f69dce` | |
-| Task-skill recommendation and user choice | In progress | T5 recommended 2026-12-03 | Q8 |
-| Optional task-skill creation, or skip/deferral | Pending | | |
+| Task-skill recommendation and user choice | Done | T5 recommended 2026-12-03; Keanu chose to create it 2026-12-04 | |
+| Optional task-skill creation, or skip/deferral | Done | T5 skill accepted and installed 2026-12-04 | |
 | Context documents and templates | Pending | | Q7; P12 contents |
 | Tool plan | Pending | Google Sheets (read-only, OAuth) added to plans 2026-12-04 | |
 | Ordered feature-group plan and first-group authorization | Pending | | |
@@ -103,6 +103,20 @@ Internal record for the BudgetPilot build (build-agent-from-specs skill). It hol
 - Source files reviewed: listed above, at `3f69dce`.
 - User decision: **confirm specifications as written** (2026-12-03). No specification files were changed.
 - Confirmed baseline: the plans plus the confirmed specifications, read together, with the plans winning (P1–P15).
+
+## Optional reusable task skill
+
+- Task: T5 · Draft budget planning options (`our_team_agent/agent/task-specs/draft-budget-planning-options.md`, at `3f69dce`), chosen 2026-12-04.
+- Why: repeats every planning cycle; fixed output shape (≥2 options, labelled assumptions, gains and underfunded items, no recommendation); code-checkable totals against funds minus reserve; easy to test. Alternative considered: T3 (simpler; a template would cover most of it).
+- Rules it must keep: P6 (10% reserve, reviewer-changeable), Q1 (b) (flagged over-limit option with shortfall, held for Keanu), P11 (relevant lessons), Never #1 (no purchases, transfers, approvals, guarantees or priority decisions).
+- Materials: Keanu first chose a mix, then on 2026-12-04 asked Claude to **make up** the categories and rules too (the club has no set categories). Everything in `examples/` is labelled made-up (`"synthetic": true`). The made-up rules (`examples/budget-rules.md`) are a candidate starting point for memory #1, to be replaced with real rules before real use.
+- Package: `our_team_agent/skills/draft-budget-planning-options/` (`SKILL.md`, `references/drafting-rules.md`, `references/output-format.md`, `scripts/check_options.py`, `examples/`).
+- **Accepted by Keanu on 2026-12-04** and installed for this repository in `.claude/skills/draft-budget-planning-options/` (Claude Code) and `.agents/skills/draft-budget-planning-options/` (Codex). Both copies identical to the package; checks re-run PASS from the installed copy; Claude Code lists the skill. Standalone use for now; using it inside the app's T5 function is part of the T5 feature group and needs its own evidence.
+- Team correction (2026-12-04): fundraiser money can pay for **any** event, socials included (a real club rule, confirmed by Keanu). Made-up rule 4 and example 2 were changed to match; all four examples re-checked PASS and the bad draft still FAILS (13 problems; the fundraiser-for-a-social problem no longer applies).
+- Implementation choices: at least two options always stay within the limit; at most one extra flagged over-limit option (Q1 (b)); a sixth basis, `adjusted`, marks amounts set below the request; all money math is in `check_options.py` (hosting rule 7).
+- Verification (2026-12-04, offline; no model or paid calls): Claude drafted the four examples by following the skill. `python -I scripts/check_options.py` gave PASS for EX-001 (normal, 2 options), EX-002 (needs over limit; 2 within + 1 flagged at $120 over), EX-003 (no history; lesson L-012 applied), EX-004 (funds unconfirmed → held). `bad-draft.json` against EX-002 → FAIL with 14 problems (wrong limit, fundraiser paying a social, source overspent, decorations cap, wrong total, unflagged over-limit, missing sign-off, wrong shortfall, unlabelled estimate, no underfunded item, fewer than two within-limit options, unknown lesson, recommendation and guarantee wording).
+- Limitations: the drafts were written by Claude, not by the app's model; the checker does not judge whether trade-offs are sensible or whether priorities were followed in spirit (the T6 reviewer does). Category caps and funding-source rules are checked only when the input lists them.
+- Proposed package path: `our_team_agent/skills/draft-budget-planning-options/`; installation scope to be decided after review.
 
 ## Task and implementation map
 
@@ -151,7 +165,7 @@ Internal record for the BudgetPilot build (build-agent-from-specs skill). It hol
 | MEM4 Memory #4 + lessons | Lessons only from post-event reviews; source, topic, off switch; relevant ones only; expiry | Lessons page; lessons named in what the agent looked at | Lessons table + scheduled job | Planned | Review → lesson → next forecast; expiry after 1 year | Q4: 1 year |
 | MEM5 Never twice | Never recommend an over-funds plan without flagging the shortfall and requesting treasurer review | Flag + hold | Code + database | Planned | Over-funds case | Q1 = (b) |
 | ACC1 Hosting: who | Only Keanu uses the agent; board members view | Board sign-in is view-only | Sign-in + row-level security | Planned | Board login cannot submit or see drafts | Q3: reviewed results only |
-| UP1 Hosting: uploads | Calendar photos, receipts, Venmo screenshots | Upload works with size/type limits | Storage bucket | Planned | Made-up receipt image | Q7 |
+| UP1 Hosting: uploads | Calendar photos, receipts, Venmo screenshots | Upload works with size/type limits | Storage bucket | Planned | Made-up receipt image; calendar photo | Q7: Venmo screenshots dropped |
 | TM1 Rules: test mode | `dry_run` saves nothing; `GET` readiness; `ms` and `usage`; function `agent` | Test answer with status and reasons | `agent` function | Planned | Test-plan cases | test-plan.md |
 
 ## Feature groups and approval checkpoints
@@ -163,6 +177,8 @@ Pending (Stage 3).
 | Artifact | Purpose | Path | Sensitivity | Approval | Status |
 | --- | --- | --- | --- | --- | --- |
 | Build record | Internal tracking | `our_team_agent/docs/build-record.md` | Internal; no secrets | Team decides whether to upload | Local |
+| T5 skill package | Reusable skill (Stage 1A) | `our_team_agent/skills/draft-budget-planning-options/` | Made-up data only | Accepted 2026-12-04 | Local |
+| T5 skill, installed copies | Skill for Claude Code / Codex | `.claude/skills/draft-budget-planning-options/`, `.agents/skills/draft-budget-planning-options/` | Made-up data only | Accepted 2026-12-04 | Local |
 
 ## Context and output-template inventory
 
@@ -178,5 +194,5 @@ Pending (Stage 5). Named in specifications: T4, Anthropic `claude-sonnet-5-5`. T
 
 ## Handoff and continuation
 
-- Next unresolved user decision: Q7, Q8; restoring the Supabase project.
-- Next permitted build action: Stage 1A recommendation. Nothing built yet.
+- Next unresolved user decision: start Stage 2 (context documents and templates); removing Venmo screenshots from the hosting plan in the Kit.
+- Next permitted build action: after the team accepts the skill, Stage 2 (context documents and templates). Nothing in Supabase or on the website yet.

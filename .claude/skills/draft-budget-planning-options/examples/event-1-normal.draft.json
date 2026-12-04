@@ -1,0 +1,74 @@
+{
+  "synthetic": true,
+  "request_id": "EX-001",
+  "status": "drafted",
+  "hold_reasons": [],
+  "failure_note": null,
+  "currency": "USD",
+  "available_funds": 2400,
+  "reserve_percent": 10,
+  "spending_limit": 2160,
+  "options": [
+    {
+      "id": "A",
+      "name": "Food sized for 140 people",
+      "summary": "Raises Food to last year's per-person cost for 140 expected guests and funds every other request as asked.",
+      "allocations": [
+        {"event": "Lunar New Year Night Market", "category": "Food", "amount": 1225, "funding_source": null, "basis": "estimate", "is_estimate": true, "note": "Estimate: last year's $8.75 per person × 140 expected attendees (requested $1,150)."},
+        {"event": "Lunar New Year Night Market", "category": "Decorations", "amount": 300, "funding_source": null, "basis": "supplied", "is_estimate": false, "note": "As requested."},
+        {"event": "Lunar New Year Night Market", "category": "Venue & Equipment", "amount": 250, "funding_source": null, "basis": "supplied", "is_estimate": false, "note": "As requested; same as last year."},
+        {"event": "Lunar New Year Night Market", "category": "Supplies", "amount": 150, "funding_source": null, "basis": "supplied", "is_estimate": false, "note": "As requested."},
+        {"event": "Lunar New Year Night Market", "category": "Marketing", "amount": 80, "funding_source": null, "basis": "supplied", "is_estimate": false, "note": "As requested."}
+      ],
+      "total": 2005,
+      "unallocated": 155,
+      "over_limit": false,
+      "over_funds": false,
+      "shortfall": 0,
+      "needs_treasurer_signoff": false,
+      "assumptions": [
+        {"text": "Attendance is about 140, as the requester expects (estimate).", "basis": "estimate", "is_estimate": true},
+        {"text": "Food costs per person are close to last year's $8.75 (estimate).", "basis": "estimate", "is_estimate": true},
+        {"text": "The venue fee is unchanged from last year.", "basis": "past_spending", "is_estimate": false}
+      ],
+      "gains": ["Food matches last year's per-person cost for the larger expected crowd, the first stated priority.", "Every other category gets its full requested amount."],
+      "underfunded": [
+        {"item": "Decorations", "gap_amount": 40, "note": "Kept at the $300 request although last year's decorations cost $340."},
+        {"item": "Money left for later events this cycle", "gap_amount": null, "note": "Only $155 stays under the limit for anything else."}
+      ]
+    },
+    {
+      "id": "B",
+      "name": "Requested food, lighter decorations",
+      "summary": "Funds Food at the requested $1,150, trims Decorations to $250, and keeps $280 under the limit for other needs.",
+      "allocations": [
+        {"event": "Lunar New Year Night Market", "category": "Food", "amount": 1150, "funding_source": null, "basis": "supplied", "is_estimate": false, "note": "As requested."},
+        {"event": "Lunar New Year Night Market", "category": "Decorations", "amount": 250, "funding_source": null, "basis": "adjusted", "is_estimate": false, "note": "Requested $300."},
+        {"event": "Lunar New Year Night Market", "category": "Venue & Equipment", "amount": 250, "funding_source": null, "basis": "supplied", "is_estimate": false, "note": "As requested."},
+        {"event": "Lunar New Year Night Market", "category": "Supplies", "amount": 150, "funding_source": null, "basis": "supplied", "is_estimate": false, "note": "As requested."},
+        {"event": "Lunar New Year Night Market", "category": "Marketing", "amount": 80, "funding_source": null, "basis": "supplied", "is_estimate": false, "note": "As requested."}
+      ],
+      "total": 1880,
+      "unallocated": 280,
+      "over_limit": false,
+      "over_funds": false,
+      "shortfall": 0,
+      "needs_treasurer_signoff": false,
+      "assumptions": [
+        {"text": "The requested $1,150 for food covers the night, although at last year's per-person cost 140 guests would need about $1,225 (estimate).", "basis": "estimate", "is_estimate": true},
+        {"text": "The venue fee is unchanged from last year.", "basis": "past_spending", "is_estimate": false}
+      ],
+      "gains": ["$280 stays under the limit for other events or surprises this cycle.", "Food gets the full requested amount."],
+      "underfunded": [
+        {"item": "Food", "gap_amount": 75, "note": "About $75 below last year's per-person cost for 140 guests (estimate)."},
+        {"item": "Decorations", "gap_amount": 50, "note": "$50 below the request and $90 below last year's actual; the event may look less festive, the second stated priority."}
+      ]
+    }
+  ],
+  "lessons_applied": [],
+  "unresolved": [],
+  "notes_for_reviewer": [
+    "Lunar New Year Night Market gets more than the $1,500 per-event review threshold in both options ($2,005 and $1,880).",
+    "Funds come from the Money Mastersheet (last updated 2027-01-20), confirmed by the treasurer on 2027-01-22."
+  ]
+}
