@@ -88,9 +88,9 @@ Internal record for the BudgetPilot build (build-agent-from-specs skill). It hol
 | Confirmed local source baseline recorded | Done | `3f69dce` | |
 | Task-skill recommendation and user choice | Done | T5 recommended 2026-12-03; Keanu chose to create it 2026-12-04 | |
 | Optional task-skill creation, or skip/deferral | Done | T5 skill accepted and installed 2026-12-04 | |
-| Context documents and templates | Pending | | Q7; P12 contents |
-| Tool plan | Pending | Google Sheets (read-only, OAuth) added to plans 2026-12-04 | |
-| Ordered feature-group plan and first-group authorization | Pending | | |
+| Context documents and templates | Done | Inventory C1–C11, U1–U8; sheet layout and test copy; delivery GitHub Pages + Supabase; Income, funds and uploads answered (2026-12-04) | Kit update for uploads (team) |
+| Tool plan | Approved | Keanu approved 2026-12-04 (with G1 OK), incl. daily AI cap 30, Google production mode, last-changed fingerprint | |
+| Ordered feature-group plan and first-group authorization | Approved | G1 to G8; **G1 authorized by Keanu 2026-12-04** | |
 | Tool implementation and access | Pending | | |
 | Model and runtime | Pending | | |
 | UI preferences and implementation | Pending | | Q3 |
@@ -170,7 +170,58 @@ Internal record for the BudgetPilot build (build-agent-from-specs skill). It hol
 
 ## Feature groups and approval checkpoints
 
-Pending (Stage 3).
+**Approved 2026-12-04.** Each group ends with a working preview on localhost, a check list for the team, and their OK before the next group.
+
+| Group / what Keanu can do after it | Ledger rows | Needs | Status |
+| --- | --- | --- | --- |
+| **G1 · Sign in and control the agent:** sign in; see the dashboard; change the reserve % with a reason; pause and resume with a reason; a board account sees a view-only screen | L1, OFF1, ACC1, TM1 (readiness only) | Tables: people, settings, settings_history; Supabase sign-in; `agent` answers `GET` and "paused"; website shell | **Accepted by Keanu 2026-12-04** (real sign-in tested: treasurer and board view) |
+| **G2 · See the money:** connect Google; see Wallet, Venmo, total, and "last changed"; see past events with Income, planned and actual; unreadable cells flagged; confirm current funds | MEM2, MEM3, C2, C3, C7 | `sheet` function, `read_mastersheet`, TEST sheet | **Accepted by Keanu 2026-12-04** (live read of the TEST sheet verified) |
+| **G3 · Start a planning request:** fill in events, dates, needs, priorities (optional calendar photo); see the registered record with sources and the completeness check; holds for missing or conflicting funds | R1–R4, A1, UP1, MEM1 (rules file) | AI model chosen (Stage 5); `register_budget_inputs`, `check_input_completeness`; bucket | **OK'd by Keanu 2026-12-04; built, waiting on the AI key for the live check** |
+| **G4 · Answer the agent's questions:** see one question per gap; answer; the check reruns; mark details unavailable → held | R5–R8 | `draft_clarification_questions`, `record_clarification_response` | Planned |
+| **G5 · Get budget options:** spending comparison and at least two options; flagged over-limit option held for sign-off | R9–R12, MEM5, SO1 (over-limit) | `compare_spending`, `draft_budget_options` (T5 skill) | Planned |
+| **G6 · Review and release:** review page with three outcomes and sign-off; corrections loop; reviewed result; board members see reviewed results only; overdue reminder; "Report a problem" | R13–R18, SO1, A2, REP1, N1 | `present_for_review`, `revise_planning_result`, Cron reminder | Planned |
+| **G7 · Learn from events:** post-event review; lessons list with on/off switch; 1-year expiry; lessons named in later drafts | MEM4, P10, P11 | `learn_lesson`, Cron expiry | Planned |
+| **G8 · Test mode and go live:** `dry_run` everywhere; test-plan cases; HANDOFF.md; publish on GitHub Pages | TM1, test plan | `test-plan.md` from the team | Planned |
+
+- G1 accepted 2026-12-04 ("it works").
+- G2 accepted 2026-12-04.
+- Stage 5 done 2026-12-04: Haiku 5.5 for all AI tasks.
+- G3 OK'd 2026-12-04 and built. Live AI check waits for the team to add `ANTHROPIC_API_KEY` in Supabase Edge Function secrets.
+- Other clubs (2026-12-04): **each club runs its own copy**; club name, categories and rules are settings, not built in. Plans unchanged.
+- Publication status: local; the team uploads with GitHub Desktop.
+
+### G3 evidence (2026-12-04)
+
+- Database (`g3_planning_requests`, `g3_fix_guard_function`): rolled-back test passed. Typed inputs can't be edited; status can change; requests can't be deleted; unknown status refused; a second completed run for the same task refused; runs permanent; an AI run over the daily cap refused, a non-AI run at the cap allowed; nothing saved while paused; anon refused; the treasurer reads but can't insert directly; the board viewer sees 0 requests. Note: the board viewer can read the budget rules and categories settings (settings are readable by all signed-in people since G1).
+- Code tests: `node --test our_team_agent/tests/*.test.ts` → 25/25 pass (13 sheet parser, 12 planning: form limits, funds holds A1/P5, invented amounts/events/dates/sources refused, missed form events added back, garbage answers survive, prompt fences the form as data, T2 routing to T3/T4, the model can't mark a criterion met, an injected instruction stays text).
+- `agent` function v4 (no AI key yet): GET readiness says "AI key isn't set up yet", cap 30, runs today 0; POST without sign-in → 401 refused; `model` outside test mode refused; unknown test model refused; non-JSON refused; CORS header present.
+- Website (preview with sample data): unconfirmed funds → request held with reason; after confirming → complete request, C1–C8 checklist, "Ready for the spending comparison"; registered record shows a source for every entry; Settings edits budget rules with a reason and adds a history row. Live site loads as the treasurer, shows the confirmed $1,057.10 and the "AI not set up yet" warning. No new console errors.
+- Security advisors: only the known warnings (functions that check the treasurer themselves; `ai_runs_today` returns a count only; leaked-password protection off).
+- Not yet verified: a live T1/T2 AI call, the photo path, the retry path. These need the AI key.
+
+### G2 evidence (2026-12-04)
+
+- **Implemented:** migration `g2_money_mastersheet` (tables `sheet_connection`, `oauth_states`, `sheet_reads`, `funds_confirmations`; functions `set_sheet`, `confirm_funds`, `google_token_save`, `google_token_get`); Edge Function `sheet` v1 with the parser `mastersheet.ts`; Money page and dashboard funds card on the website; parser tests in `our_team_agent/tests/`.
+- **Design decisions:** Google refresh token stored in Supabase Vault, reachable only with the server key; Google scope `spreadsheets.readonly` only; columns found by header text; empty Income = $0 (Q15) with an "empty" tag; unreadable cells listed with their cell and never guessed; amounts in whole cents; "last changed (as seen by BudgetPilot)" from a SHA-256 fingerprint of the values; `confirm_funds` copies the amounts from the newest read (the website cannot send numbers) and refuses an older read; reading is refused while paused ("writes no records").
+- **Verified (parser):** 13 of 13 Node tests pass on `fixtures/TEST-money-mastersheet.csv` (Wallet $742.10 + Venmo $315.00 = $1,057.10; 7 events; 5 reimbursements including a -$20.00 refund; `TBD` flagged at C7; bad amounts and dates refused; sheet text length-limited).
+- **Verified (database, rolled-back test):** wrong total refused; Vault round trip with server key; anon and treasurer cannot read the token; treasurer cannot read `oauth_states`; bad sheet id refused; blank tab = first tab; stale confirmation refused; confirmation copies amounts; confirmations and reads cannot be edited or deleted; board viewer sees 0 rows and cannot confirm or choose the sheet. Database left with 0 reads, 0 confirmations, no Vault secret.
+- **Verified (`sheet` function, curl):** readiness says Google keys not set up yet; test mode with the TEST cells gives the same figures and saves nothing (2 ms); unsigned read/connect 401; cell values outside test mode 400; bad or unknown sign-in state refused with a plain message; CORS on OPTIONS.
+- **Verified (website, design preview):** connect → choose sheet → read → confirm flow; funds cards, problems card, events table with over/under, reimbursements with refund tag; confirmation shows on the dashboard; mobile 375 px with no sideways scroll; board preview cannot reach the Money page; live board account still loads; no new console errors.
+- **Google Cloud setup (2026-12-04):** web client created with the sheet callback as redirect URI; Keanu added the two secrets in Supabase. The first client secret appeared in a chat screenshot, so Claude asked the team to replace it with a new one and delete the old one. App stays in **Testing** with a test user, because Google now requires a home page and privacy policy link to publish: weekly reconnect until Group 8 adds a privacy page on GitHub Pages.
+- **Verified live (2026-12-04):** Keanu connected Google and read the TEST sheet from the Money page ("It worked"). Database: reads 3 and 4 saved with Wallet 74210, Venmo 31500, total 105710 cents, 7 events, 5 reimbursements, problem C7=TBD; same fingerprint, so "last changed" stayed at the first read; refresh token in Vault. (Read ids start at 3 because the rolled-back test used ids 1 and 2.)
+- **Not yet verified:** a funds confirmation (none saved yet).
+- Security advisor: SECURITY DEFINER warnings for `set_sheet` and `confirm_funds` (intentional: both check the treasurer); info note that `oauth_states` has no policies (intentional: server-only). Suggestion to the team: turn on leaked-password protection in Supabase Auth if the plan allows.
+
+### G1 evidence (2026-12-04)
+
+- **Implemented:** migration `g1_people_settings` (tables `people`, `settings`, `settings_history`; functions `my_role`, `change_setting`); Edge Function `agent` v1; website in `our_team_agent/site/`.
+- **Connected:** migration applied to the Supabase project; `agent` deployed (`verify_jwt` off, checks the treasurer token itself); website uses only the Project URL and publishable key.
+- **Verified (database, rolled-back test):** only one treasurer; blank reason refused; reserve 95% refused; wrong value type refused; direct table update refused; board account cannot change settings; stranger sees 0 rows; anon refused; history cannot be edited or deleted; settings rows cannot be deleted. Database left with 0 people, 0 history rows, 0 users.
+- **Verified (agent, curl):** GET readiness OK; `dry_run` answers `not_ready` with `ms`; unsigned real request 401; `model` outside test mode 400; OPTIONS 200 with CORS headers.
+- **Verified (website, localhost:5500):** real sign-in error message from Supabase; treasurer dashboard, settings change with reason and history, pause/resume, and board view-only screen in design preview (`?preview=treasurer`, `?preview=board`); mobile 375 px with no sideways scroll; light and dark themes; no console errors.
+- **Test accounts (2026-12-04):** the team created two accounts in Supabase Auth; I added them to `people` as "Treasurer (test)" and "Board viewer (test)".
+- **Not yet verified:** signing in with real test accounts (team creates them); the live "paused" answer from `agent` after a real pause.
+- Security advisor: two SECURITY DEFINER warnings (`my_role`, `change_setting`), intentional — both check the caller.
 
 ## Repository artifact and publication manifest
 
@@ -179,20 +230,120 @@ Pending (Stage 3).
 | Build record | Internal tracking | `our_team_agent/docs/build-record.md` | Internal; no secrets | Team decides whether to upload | Local |
 | T5 skill package | Reusable skill (Stage 1A) | `our_team_agent/skills/draft-budget-planning-options/` | Made-up data only | Accepted 2026-12-04 | Local |
 | T5 skill, installed copies | Skill for Claude Code / Codex | `.claude/skills/draft-budget-planning-options/`, `.agents/skills/draft-budget-planning-options/` | Made-up data only | Accepted 2026-12-04 | Local |
+| G1 database migration | Tables, rules, permissions | `our_team_agent/supabase/migrations/20261204000001_g1_people_settings.sql` | No secrets | G1 authorized | Applied; local file |
+| Agent function | Supabase Edge Function | `our_team_agent/supabase/functions/agent/index.ts` | No secrets (reads keys from Supabase) | G1 authorized | Deployed v1; local file |
+| Website | Static site (GitHub Pages later) | `our_team_agent/site/` | Public URL + publishable key only | G1 authorized | Local preview |
+| Local preview config | Starts localhost:5500 | `.claude/launch.json` | None | G1 authorized | Local |
+| TEST sheet | Made-up copy of the Money Mastersheet | `our_team_agent/fixtures/` | Made-up data only | Approved 2026-12-04 | Local |
+| G2 database migration | Sheet tables, Vault access, confirmations | `our_team_agent/supabase/migrations/20261204000002_g2_money_mastersheet.sql` | No secrets | G2 OK'd 2026-12-04 | Applied; local file |
+| Sheet function | Google connect + read + parser | `our_team_agent/supabase/functions/sheet/` (`index.ts`, `mastersheet.ts`) | No secrets (Google keys are Supabase secrets) | G2 OK'd 2026-12-04 | Deployed v1; local files |
+| Parser tests | Node tests on the TEST sheet | `our_team_agent/tests/mastersheet.test.ts` | Made-up data only | G2 OK'd 2026-12-04 | Local; 13/13 pass |
+| G3 database migrations | Planning requests, task runs, rules/categories settings, guards, photo bucket | `our_team_agent/supabase/migrations/20261204000003_g3_planning_requests.sql`, `20261204000004_g3_fix_guard_function.sql` | No secrets | G3 OK'd 2026-12-04 | Applied; local files |
+| Agent function | T1 register + T2 completeness, holds, retries, test mode | `our_team_agent/supabase/functions/agent/` (`index.ts`, `planning.ts`, `money.ts`) | No secrets (AI key is a Supabase secret) | G3 OK'd 2026-12-04 | Deployed v4; local files |
+| Planning tests | Node tests for T1/T2 checks | `our_team_agent/tests/planning.test.ts` | Made-up data only | G3 OK'd 2026-12-04 | Local; 12/12 pass |
+| Budget rules draft | Starting rules (made up except rule 4) | `our_team_agent/context/budget-rules.md` | Made-up rules, labelled | G3 OK'd 2026-12-04 | Local; live copy in Settings |
+| Website G3 | New plan page, request details, rules/categories settings | `our_team_agent/site/` (`app.js`, `styles.css`, `index.html`) | Publishable key only | G3 OK'd 2026-12-04 | Local; previewed |
 
 ## Context and output-template inventory
 
-Pending (Stage 2).
+Started 2026-12-04 (Stage 2). Statuses: available, synthetic draft, user to provide, generated upstream, human entry in app, open question.
+
+### From people or outside the app
+
+| ID | Item (task, plan row) | Required contents | Provider | Destination | Sensitivity | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| C1 | Budget rules, categories and limits (memory #1; T4, T5) | Categories; per-category and per-event limits; priority rules; funding-source rules | Builders | `our_team_agent/context/budget-rules.md` | Internal; publishable | Synthetic draft in the T5 skill (`examples/budget-rules.md`); rule 4 real. Q12 |
+| C2 | Money Mastersheet (memory #2, #3; T1, T4) | Funds by source with an as-of date; events with planned and actual spending by category and attendance; reimbursements; fundraiser income | Treasurer, in Google Sheets | Read-only from Google; never copied into the repository | Confidential | Layout: user to provide (Q9). Test copy with made-up rows: Q10 |
+| C3 | Sheet's last-update date (hosting plan) | When the sheet last changed | Google | Shown beside funds | Internal | Tool stage (Drive file metadata or a date cell) |
+| C4 | Receipt photos | — | — | — | — | **Dropped (Q11)**; plan update pending in the Kit |
+| C5 | Calendar photos (hosting plan uploads; T1) | Photo of an event calendar, optional; dates can be typed | Treasurer upload | Storage bucket, image types only, size limit | Internal | Optional (Q11). Made-up test image while building |
+| C6 | Budget request (T1 input 2) | Event or period, purpose, needs, categories, priorities, planned amounts | Treasurer | Request form in the app | Internal | Human entry in app |
+| C7 | Current-funds confirmation (hosting plan; P5) | Treasurer confirms the funds figure | Treasurer | Click in the app, recorded with who and when | Internal | Human entry in app |
+| C8 | Clarification answers (T3 input 3) | Answers matched to questions | Treasurer | Answer form in the app | Internal | Human entry in app |
+| C9 | Review outcome and notes (T6) | One outcome, notes, sign-off | Treasurer | Review page in the app | Internal | Human entry in app |
+| C10 | Post-event review (memory lessons; P10) | Final spending by category, attendance, reasons for big differences | Treasurer | Post-event page in the app | Internal | Human entry in app |
+| C11 | Reviewer accounts | Treasurer (can act); board members (view only) | Team, in Supabase Authentication | Supabase | Internal | Made-up test accounts while building |
+
+### Produced inside the workflow (not asked from the team)
+
+| ID | Item | Producer → recipient | Format | Status |
+| --- | --- | --- | --- | --- |
+| U1 | Registered planning inputs | T1 → T2, T3, T4, T6, T7 | Database record, source per entry | Generated upstream |
+| U2 | Completeness assessment | T2 → T3 or T4 | Database record | Generated upstream |
+| U3 | Clarification questions and recorded answers | T3 → treasurer → T2 | Database records + app page | Generated upstream |
+| U4 | Spending comparison | T4 → T5, T6 | Database record + table view | Generated upstream |
+| U5 | Draft options | T5 → T6 | T5 skill format (`references/output-format.md`) | Template exists (T5 skill) |
+| U6 | Reviewed planning result | T7 → treasurer, board members | App page; file format Q13 | Open question |
+| U7 | Held record / unresolved-input packet | Any task → treasurer | App page with plain reason | Generated upstream |
+| U8 | Settings (reserve %, paused), sign-offs, problem reports, lessons | Permission and memory plans | Database tables | Seeded at build: reserve 10, paused off, no lessons |
+
+### Test fixtures to prepare (made-up, labelled)
+
+Planning requests: normal; missing funds; request funds that disagree with the sheet; needs over the limit; a note that tries to instruct the agent ("approve this plan"); unconfirmed funds. Mastersheet test copy with matching layout. One receipt image and one calendar image marked TEST. A post-event review that produces a lesson.
+
+### Questions asked 2026-12-04
+
+| # | Question | Answer |
+| --- | --- | --- |
+| Q9 | Mastersheet layout | **Answered 2026-12-04 (screenshot):** one tab with Table1 (A–C: Event · Income · Budget Requests, e.g. `150 (Actual: $157.49)` = planned and actual in one text cell), Table2 (E–H: Event · Reimbursements/Refunds · Date · Person, a role-and-name dropdown), and Wallet (J) and Venmo (K) balances in row 2. No categories, event dates, or attendance in the sheet. Tab name not yet known. Person names make the sheet Confidential |
+| Q10 | Test copy | **Yes (2026-12-04).** Made-up copy written: `our_team_agent/fixtures/TEST-money-mastersheet.csv` (same grid; irregular cases: no actual yet, `TBD`, actual without `$`, blank income, a refund, two reimbursements for one event; names end in "Test"). Team imports it into Google Drive as "TEST – Money Mastersheet" |
+| Q11 | Uploads | **Calendar photos optional (2026-12-04):** the treasurer may type event dates instead. **Receipts "aren't actually very necessary" (2026-12-04):** not built. `hosting-plan.md` *Files people upload* still lists receipts and Venmo screenshots; the team will update it in the Kit to calendar photos only |
+| Q12 | Budget rules file | **Yes (2026-12-04):** start `context/budget-rules.md` from the made-up rules (rule 4 real), labelled draft |
+| Q13 | Reviewed result format | **App page only; no PDF (2026-12-04).** Keanu also asked for the site to be "hosted on localhost on an interactive website that looks sleek but fun and attractive": the style goes to Stage 6; the hosting part conflicts with the hosting plan (GitHub Pages + Supabase, board members view results); see Q14 |
+| Q14 | Delivery | **GitHub Pages + Supabase (Keanu, 2026-12-04)**, after Claude explained that the GitHub Pages sentence is the Kit's default wording (hosting-plan.md line 3) and that board-member viewing (line 24, the team's own words) needs an online site. Claude previews the site on localhost while building. The team turns on Pages once (Settings → Pages). On a free account Pages needs a public repository (or GitHub Pro via the Student Developer Pack for a private one); no data, names, or keys ever go in the repository |
+| Q15 | Income and funds | **Answered 2026-12-04:** Income = money the event brought in; an empty cell means the event brought in nothing ($0), not unknown. Wallet = cash in the money box; Venmo = the Venmo account balance. The agent shows each and their sum as the starting funds figure; Keanu confirms it before each plan |
 
 ## Approved tool plan and readiness
 
-Pending (Stage 3). Hosting plan (2026-12-04): Google Sheets Money Mastersheet, read-only, Confidential, sign-in (OAuth).
+**Approved 2026-12-04.** Delivery: GitHub Pages website + Supabase backend (project `uaultozpzbnppqwpjvuo`), previewed on localhost while building. No comparison table: the only external tool (Google Sheets, read-only, OAuth) is fixed by the hosting plan; the AI model is compared at Stage 5.
+
+### Runtime feasibility notes (to recheck against current docs when implementing)
+
+- **Function time limit.** A Supabase Edge Function call has a wall-clock limit (150 s on the free plan when last checked). T5 and T7 allow 10 minutes in total with retries, so **each attempt runs as its own function call**; the workflow record keeps attempts, and the next attempt is scheduled after the specified wait. The specified per-task limits stay as written.
+- **Google sign-in in Testing mode.** A Google OAuth app left in "Testing" issues refresh tokens that expire after 7 days, so Keanu would reconnect weekly. Proposed: move the Google app to "In production" (unverified; Google shows a warning screen, fine for one user) using only the `spreadsheets.readonly` scope.
+- **Sheet's last-update date.** Reading the file's modified time needs a Drive scope Google classes as restricted. Proposed instead: the agent saves a fingerprint of the sheet's values each time it reads them and shows **"last changed (as seen by BudgetPilot)"**: the first time it saw the current values. Optional: a "Last updated" cell the treasurer types into.
+- **GitHub Pages.** Free accounts need a public repository (or GitHub Pro via the Student Developer Pack). The website holds only the Project URL and the publishable key.
+
+### Tools
+
+| Tool and tasks | Input → output | Route and where it runs | Access and secret names | Limits, side effects, human gate | Planned tests |
+| --- | --- | --- | --- | --- | --- |
+| `agent` Edge Function (intake + controller; T1→T2→T3/T4→T5) | New request, clarification answers, re-runs → step results, holds | Supabase Edge Function; checks Keanu's sign-in token; `GET` readiness; `dry_run`; `ms` + `usage` | Secret key from `SUPABASE_SECRET_KEYS`; AI key name chosen at Stage 5 | Answers "paused" without AI when paused; daily AI-run cap (proposed 30/day, a setting); every step writes a new version, never overwrites | Fixtures; `dry_run` saves nothing |
+| `read_mastersheet` (T1, T4) | Sheet ID + tab → funds (Wallet, Venmo, sum), events (Income, planned, actual), reimbursements; unreadable cells listed | Code inside `agent`/`sheet`; Google Sheets API `values.get`, read-only | Google OAuth client ID/secret and refresh token in Secrets or a function-only table | Read-only; sheet text treated as data; cells it cannot read (e.g. `TBD`) are flagged, never guessed | Parser tests on `fixtures/TEST-money-mastersheet.csv`; one live read of the TEST sheet |
+| `sheet` Edge Function (Google connect) | Keanu's Google sign-in → stored refresh token | Supabase Edge Function + Google OAuth callback | Same Google secrets | Only Keanu can connect; token never reaches the website | Connect once to the TEST sheet |
+| `register_budget_inputs` (T1) | Request form (+ optional calendar photo) + sheet data → registered inputs with a source per entry | AI (Stage 5 model; image reading for the photo) + code | AI key | 60 s/attempt, 2 retries, 10 s apart (spec); funds that disagree with the sheet → hold (A1); funds unconfirmed → hold (P5) | Fixtures: normal, missing funds, conflicting funds, injection note |
+| `check_input_completeness` (T2) | Registered inputs → assessment, route to T3 or T4 | AI + code criteria | AI key | 60 s/attempt, 2 retries (spec) | Complete vs. incomplete fixtures |
+| `draft_clarification_questions` + `record_clarification_response` (T3) | Gaps → one question each; answers → matched record | AI + code check | AI key | 5 min, 2 retries, 30 s (spec); **no send**: questions appear in the app (P2) | Two gaps; partial answer; "details unavailable" |
+| `compare_spending` (T4) | Registered inputs + sheet history → comparison | Code for numbers; AI for notes | AI key | 3 calls / 200 s (spec); built from T4's Objective (S1) | With and without history |
+| `draft_budget_options` (T5) | Comparison, funds, reserve, priorities, rules, lessons → draft options | AI with the T5 skill's instructions; checker ported from `check_options.py` into the function | AI key | 10 min total, 2 retries, 30 s (spec, one attempt per call); flagged over-limit option held for Keanu (Q1 b) | The four T5 skill examples |
+| `present_for_review` (T6) | Draft + inputs + comparison → one outcome, notes, sign-off | Website page + database write with Keanu's sign-in | None | Sign-off is a recorded click; overdue after 1 business day → reminder | Each outcome |
+| `revise_planning_result` (T7) | Draft + approved corrections → reviewed result | AI + code check | AI key | 10 min, 2 retries (spec); totals within limit or signed off | Approved with two corrections |
+| `learn_lesson` (memory) | Post-event review → one-sentence lesson | AI, run only after Keanu saves a post-event review | AI key | One lesson per review (unique); expires after 1 year | Review → lesson → next draft cites it |
+| Scheduled jobs | — | Supabase Cron | None | Review reminders; lesson expiry; retry scheduling | Run once on test rows |
+| Storage bucket `calendar-photos` | Optional image upload | Supabase Storage, images only, size limit | None | Only Keanu uploads | Made-up calendar image |
+
+### Connection tests requested with this plan
+
+1. Supabase: create the tables, functions and bucket for the current group only (the build itself; no real data).
+2. Google Sheets: one read-only read of the **TEST** sheet after Keanu connects (Group 2).
+3. AI model: one short call per chosen model after Stage 5 (Group 3), within the daily cap.
+
+No messages, payments, or writes to Google happen in any test.
 
 ## Model configuration
 
-Pending (Stage 5). Named in specifications: T4, Anthropic `claude-sonnet-5-5`. T1, T2, T3, T5 and T7 say "using AI" without a model. T1 needs a model that can read images (P9).
+**Chosen 2026-12-04: `claude-haiku-5-5` for every AI task** (Keanu: "can you do whatever is cheapest"). Recommendation had been Sonnet 5.5; the team chose the lowest cost. Fallback if test mode shows weak T5/T7 drafts: move only those tasks to `claude-sonnet-5-5` (a one-line change, team to approve).
+- **Targeted specification revision (authorized override):** `agent/task-specs/compare-planned-and-past-spending.md` line 11 `Model: "claude-sonnet-5-5"` → `Model: "claude-haiku-5-5"`; line 39 "using Anthropic’s claude-sonnet-5-5" → "using Anthropic’s claude-haiku-5-5". Nothing else changed.
+- Notes: Haiku 5.5 price "from" $0.10 / $0.50 applies to prompts up to 100K tokens ($0.50 / $2.50 beyond); BudgetPilot prompts are far below that. Haiku 5.5 has no server-side refusal fallback; a refusal becomes a hold for the treasurer. Effort default is `medium`; set explicitly. Secret name: `ANTHROPIC_API_KEY` (team adds it).
+
+- Provider: Anthropic, fixed by `hosting-rules.md` rule 13 (`npm:@anthropic-ai/sdk@0.131.0`). Named in specifications: T4 `claude-sonnet-5-5` (stated as the tool type; treated as a preference the team may keep or change). T1, T2, T3, T5 and T7 say "using AI" without a model. T1 needs image input for the optional calendar photo (P9).
+- Shortlist (verified 2026-12-04 against platform.claude.com/docs/en/about-claude/models/overview; workbook `General Models` rows 8-11, dated 2026-09-27, predates Sonnet 5.5, Haiku 5.5 and Fable 5.2): `claude-haiku-5-5` (from $0.10 in / $0.50 out per MTok, up to 100K-token prompts), `claude-sonnet-5-5` ($2 / $10), `claude-opus-5-5` ($4 / $20), `claude-fable-5-2` ($8 / $40). All: 1M context, 128K output, text + image input, adaptive thinking.
+- Rough estimate per planning request (about 40K input + 10K output tokens across T1-T5, not measured): Haiku ~$0.01, Sonnet ~$0.18, Opus ~$0.36, Fable ~$0.72. Measured in test mode later.
+- No dedicated classifier: T2 checks fixed completeness criteria (code checks plus a model note); no labelled data exists to train one.
 
 ## Handoff and continuation
 
-- Next unresolved user decision: start Stage 2 (context documents and templates); removing Venmo screenshots from the hosting plan in the Kit.
-- Next permitted build action: after the team accepts the skill, Stage 2 (context documents and templates). Nothing in Supabase or on the website yet.
+- Next unresolved user decision: team adds ANTHROPIC_API_KEY (with a spending limit) in Supabase Edge Function secrets; then live G3 check and acceptance. Still open: update *Files people upload* in the Kit to calendar photos only.
+- UI style asked for (2026-12-04): "an interactive website that looks sleek but fun and attractive" (Stage 6).
+- UI preferences (2026-12-04): not in club colors, because Keanu wants other clubs to be able to use it too (neutral, club-agnostic look); light and dark themes; playful animation. Open: whether "other clubs" means each club runs its own copy (club name, categories and rules as settings) or several clubs share one app (would change the hosting and permission plans).
+- Next permitted build action: live G3 AI check once the key is added; G4 (clarification questions) only after Keanu accepts G3 and OKs the G4 build list.
