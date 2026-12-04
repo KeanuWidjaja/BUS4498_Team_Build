@@ -339,3 +339,15 @@ details.runs table { margin-top: 10px; }
 .why { color: var(--muted); font-size: .84rem; }
 .typed { white-space: pre-wrap; background: var(--surface-2); padding: 12px 14px; border-radius: 12px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ---------- Group 4: questions and answers ---------- */
+.questions .q { padding: 14px 0; border-top: 1px solid var(--line); }
+.questions .q label { display: block; font-weight: 600; margin-bottom: 4px; }
+.questions .q .why { margin-bottom: 8px; }
+.questions .q textarea { width: 100%; }
+.q-no { display: inline-block; min-width: 2.4em; margin-right: 6px; padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: .8em; font-weight: 700; text-align: center; }
+.questions .past { margin-top: 14px; }
+.questions .round { padding: 8px 0; border-top: 1px solid var(--line); }
+.questions .round li { padding: 6px 0; }
+.questions .answer { margin: 4px 0 0 3em; white-space: pre-wrap; }
+.questions .round ul.plain { list-style: none; padding-left: 0; }

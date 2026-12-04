@@ -16,7 +16,7 @@
 
   const emptyMoney = () => ({ status: null, connection: null, read: null, confirmation: null });
   const emptyDraft = () => ({ title: "", request_text: "", priorities: "", stated_funds_text: "", events: [{ name: "", date: "", needs: "", amount: "" }], photo: null });
-  const state = { session: null, role: null, settings: {}, history: [], people: {}, agent: null, money: emptyMoney(), plans: [], planDetail: null, draft: emptyDraft() };
+  const state = { session: null, role: null, settings: {}, history: [], people: {}, agent: null, money: emptyMoney(), plans: [], planDetail: null, draft: emptyDraft(), answerDrafts: {} };
 
   // ---------- tiny DOM helper (text only, never HTML strings) ----------
   function h(tag, attrs, ...children) {
@@ -128,13 +128,17 @@
         return data;
       },
       async getRequest(id) {
-        const [{ data: row, error }, { data: runs, error: e2 }] = await Promise.all([
+        const [{ data: row, error }, { data: runs, error: e2 }, { data: questions, error: e3 }, { data: answers, error: e4 }] = await Promise.all([
           sb.from("planning_requests").select("*").eq("id", id).maybeSingle(),
           sb.from("task_runs").select("*").eq("request_id", id).order("id"),
+          sb.from("clarification_questions").select("*").eq("request_id", id).order("question_no"),
+          sb.from("clarification_answers").select("*").eq("request_id", id),
         ]);
         if (error) throw error;
         if (e2) throw e2;
-        return row ? { row, runs } : null;
+        if (e3) throw e3;
+        if (e4) throw e4;
+        return row ? { row, runs, questions, answers } : null;
       },
       async uploadPhoto(file) {
         const s = (await sb.auth.getSession()).data.session;
@@ -211,6 +215,8 @@
       async agentCall(body) {
         if (settings.paused.value === true) return { ok: true, status: "paused", reasons: ["BudgetPilot is paused by the treasurer. No AI was called."] };
         await new Promise((r) => setTimeout(r, 900));
+        if (body.action === "answer") return sampleAnswer(body);
+        if (body.action === "continue") return { ok: true, status: "held", reasons: ["Sample only: nothing to continue in the design preview."] };
         return sampleRun(body, money.confirmation);
       },
     };
@@ -277,8 +283,47 @@
     const row = { id, title: body.title, request_text: body.request_text, events, priorities: body.priorities || null, stated_funds_text: body.stated_funds_text || null, photo_path: body.photo_path, status, hold_reason: hold, created_at: now };
     const runs = [{ id: 1, task: "T1", attempt: 1, status: "completed", output: registration, model: "sample (no AI)", input_tokens: 0, output_tokens: 0, ms: 900, created_at: now }];
     if (!hold) runs.push({ id: 2, task: "T2", attempt: 1, status: "completed", output: assessment, model: "sample (no AI)", input_tokens: 0, output_tokens: 0, ms: 0, created_at: now });
-    sampleRequests.unshift({ row, runs });
+    row.input_version = 1;
+    runs.forEach((r) => { r.input_version = 1; });
+    const questions = [];
+    if (status === "needs_details") {
+      const add = (finding, question, why) => questions.push({ id: questions.length + 1, request_id: id, input_version: 1, question_no: questions.length + 1, finding_id: `F${questions.length + 1}`, finding, question, why, required: true, created_at: now });
+      ev.filter((e) => !e.needs.length).forEach((e) => add(`No needs listed for ${e.name}.`, `What does ${e.name} need?`, "BudgetPilot can only plan for needs you name."));
+      ev.filter((e) => !e.date_text).forEach((e) => add(`No date for ${e.name}.`, `When is ${e.name}?`, "Dates decide the order money is spent in."));
+      if (!registration.priorities.length) add("No priorities were given.", "What matters most to you in this budget, in order?", "Options follow your priorities.");
+      runs.push({ id: 3, task: "T3", attempt: 1, status: "completed", output: { questions }, model: "sample (no AI)", input_tokens: 0, output_tokens: 0, ms: 0, created_at: now, input_version: 1 });
+    }
+    sampleRequests.unshift({ row, runs, questions, answers: [] });
     return { ok: true, status, request_id: id, reasons: [hold || assessment.next_label] };
+  }
+
+  // Design preview: answering the sample questions. All answered → complete; blanks are asked again.
+  function sampleAnswer(body) {
+    const r = sampleRequests.find((x) => x.row.id === body.request_id);
+    if (!r) return { ok: false, reasons: ["No such request."] };
+    const now = new Date().toISOString();
+    const open = r.questions.filter((q) => q.input_version === r.row.input_version && !r.answers.some((a) => a.question_id === q.id));
+    if (!open.length) return { ok: false, reasons: ["This request has no open questions."] };
+    const given = new Map((body.answers || []).map((a) => [a.question_id, String(a.text || "").trim()]));
+    if (!body.unavailable && !open.some((q) => given.get(q.id))) return { ok: false, reasons: ["Answer at least one question, or choose \"I don't have these details\"."] };
+    open.forEach((q) => { const t = given.get(q.id) || null; r.answers.push({ question_id: q.id, request_id: r.row.id, outcome: t ? "answered" : body.unavailable ? "unavailable" : "unanswered", answer_text: t, answered_at: now }); });
+    if (body.unavailable) {
+      r.row.status = "held";
+      r.row.hold_reason = "Details unavailable for: " + open.filter((q) => !given.get(q.id)).map((q) => `Q${q.question_no} ${q.finding}`).join("; ") + ". Held until you can add them in a new request.";
+      return { ok: true, status: "held", request_id: r.row.id, reasons: [r.row.hold_reason] };
+    }
+    const v = ++r.row.input_version;
+    const blanks = open.filter((q) => !given.get(q.id));
+    const last = (task) => [...r.runs].reverse().find((x) => x.task === task && x.status === "completed");
+    const t2 = structuredClone(last("T2").output);
+    t2.sufficient = !blanks.length;
+    t2.criteria.forEach((c) => { if (c.required) c.met = t2.sufficient || c.met; });
+    r.runs.push({ ...last("T1"), id: r.runs.length + 1, input_version: v, created_at: now }, { ...last("T2"), output: t2, id: r.runs.length + 2, input_version: v, created_at: now });
+    if (!blanks.length) { r.row.status = "ready_for_comparison"; return { ok: true, status: "ready_for_comparison", request_id: r.row.id, reasons: ["Ready for the spending comparison (Group 5)."] }; }
+    let no = Math.max(...r.questions.map((q) => q.question_no));
+    blanks.forEach((q) => r.questions.push({ ...q, id: r.questions.length + 1, question_no: ++no, input_version: v, created_at: now }));
+    r.row.status = "needs_details";
+    return { ok: true, status: "needs_details", request_id: r.row.id, reasons: [`${blanks.length} question${blanks.length === 1 ? "" : "s"} for you.`] };
   }
 
   const api = live || preview;
@@ -909,7 +954,7 @@
       state.draft = emptyDraft();
       await loadPlans();
       location.hash = `#/plan/${ans.request_id}`;
-      toast(ans.status === "ready_for_comparison" ? "Request registered and complete. 🎉" : ans.status === "needs_details" ? "Request registered. A few details are missing." : ans.reasons[0]);
+      toast(ans.status === "ready_for_comparison" ? "Request registered and complete. 🎉" : ans.status === "needs_details" ? "Request registered. BudgetPilot has a few questions for you." : ans.reasons[0]);
       if (ans.status === "ready_for_comparison") confetti();
     } catch (e) {
       out.replaceChildren(h("div", { class: "banner bad" }, h("strong", {}, "Not sent. "), friendlyError(e), " What you typed is still here."));
@@ -993,10 +1038,11 @@
       reg.checks.length ? h("details", { class: "checks" }, h("summary", {}, `Checked by code: ${reg.checks.length} change${reg.checks.length === 1 ? "" : "s"} to the AI's answer`), h("ul", {}, reg.checks.map((c) => h("li", {}, c)))) : h("p", { class: "hint" }, "Checked by code: the AI's answer matched what you typed."));
   }
 
-  function assessmentCard(a) {
+  function assessmentCard(a, withAnswers) {
     return h("section", { class: "card", style: "--i:4" },
       h("h2", {}, "✅ Is anything missing?"),
-      h("div", { class: a.sufficient ? "banner good" : "banner" }, h("strong", {}, a.sufficient ? "Complete. " : "Needs details. "), a.next_label),
+      withAnswers ? h("p", { class: "hint" }, "Checked again with your answers added.") : null,
+      h("div", { class: a.sufficient ? "banner good" : "banner" }, h("strong", {}, a.sufficient ? "Complete. " : "Needs details. "), a.sufficient ? a.next_label : "See the questions above."),
       h("ul", { class: "checklist" }, a.criteria.map((c) => h("li", { class: c.met ? "met" : c.required ? "missing" : "optional" },
         h("span", { class: "tick", "aria-hidden": "true" }, c.met ? "✓" : c.required ? "✕" : "–"),
         h("span", { class: "grow" }, h("strong", {}, c.label), c.finding ? h("div", { class: "why" }, c.finding) : null),
@@ -1011,14 +1057,96 @@
     return h("details", { class: "card runs", style: "--i:5" },
       h("summary", {}, `Behind the scenes: ${runs.length} step${runs.length === 1 ? "" : "s"} recorded`),
       h("div", { class: "table-wrap" }, h("table", {},
-        h("thead", {}, h("tr", {}, h("th", {}, "Step"), h("th", {}, "Try"), h("th", {}, "Result"), h("th", {}, "Model"), h("th", { class: "num" }, "Tokens in / out"), h("th", { class: "num" }, "Seconds"))),
+        h("thead", {}, h("tr", {}, h("th", {}, "Step"), h("th", { title: "Input version: 1 is what you typed; each round of answers adds one" }, "Version"), h("th", {}, "Try"), h("th", {}, "Result"), h("th", {}, "Model"), h("th", { class: "num" }, "Tokens in / out"), h("th", { class: "num" }, "Seconds"))),
         h("tbody", {}, runs.map((r) => h("tr", {},
-          h("td", { class: "strong" }, r.task === "T1" ? "T1 Register" : r.task === "T2" ? "T2 Completeness" : r.task),
+          h("td", { class: "strong" }, r.task === "T1" ? "T1 Register" : r.task === "T2" ? "T2 Completeness" : r.task === "T3" ? "T3 Questions" : r.task),
+          h("td", {}, String(r.input_version ?? 1)),
           h("td", {}, String(r.attempt)),
           h("td", {}, r.status, r.error ? h("div", { class: "why" }, r.error) : null),
           h("td", {}, r.model || "—"),
           h("td", { class: "num" }, r.input_tokens === null ? "—" : `${r.input_tokens} / ${r.output_tokens}`),
           h("td", { class: "num" }, r.ms === null ? "—" : (r.ms / 1000).toFixed(1))))))));
+  }
+
+  // ----- Group 4: questions and answers -----
+  // Runs the agent and follows its retry waits, showing progress in `out`.
+  async function agentWithRetries(body, out) {
+    let ans = await api.agentCall(body);
+    while (ans && ans.status === "retrying") {
+      for (let s = ans.retry_in_seconds || 10; s > 0; s--) { out.replaceChildren(h("div", { class: "working" }, `${ans.reasons[0]} (${s} s)`)); await sleep(1000); }
+      out.replaceChildren(h("div", { class: "working", role: "status" }, h("span", { class: "spinner", "aria-hidden": "true" }), "Trying again…"));
+      ans = await api.agentCall({ action: "continue", request_id: body.request_id });
+    }
+    return ans;
+  }
+
+  function questionsCard(row, questions, answers) {
+    if (!questions.length) return null;
+    const answerOf = new Map(answers.map((a) => [a.question_id, a]));
+    const open = row.status === "needs_details" ? questions.filter((q) => q.input_version === row.input_version && !answerOf.has(q.id)) : [];
+    const past = questions.filter((q) => answerOf.has(q.id));
+    const drafts = state.answerDrafts[row.id] || (state.answerDrafts[row.id] = {});
+    const out = h("div", { "aria-live": "polite" });
+    const boxes = new Map();
+    const sendBtn = h("button", { class: "btn", type: "submit" }, "Send answers");
+    const noneBtn = h("button", { class: "btn ghost", type: "button" }, "I don't have these details");
+    const send = async (unavailable) => {
+      const list = open.map((q) => ({ question_id: q.id, text: boxes.get(q.id).value }));
+      if (!unavailable && !list.some((a) => a.text.trim())) { out.replaceChildren(h("div", { class: "banner" }, "Answer at least one question, or choose \u201cI don't have these details\u201d.")); return; }
+      if (unavailable) {
+        const yes = await confirmDialog({ title: "Hold this request?", text: "BudgetPilot will hold the request and record that these details aren't available. Anything you typed in the boxes is saved as an answer. To go on later, start a new request with the details.", confirm: "Hold the request" });
+        if (!yes) return;
+      }
+      sendBtn.disabled = noneBtn.disabled = true;
+      out.replaceChildren(h("div", { class: "working", role: "status" }, h("span", { class: "spinner", "aria-hidden": "true" }), unavailable ? "Saving…" : "Checking your request again… this can take up to a minute."));
+      try {
+        const ans = await agentWithRetries({ action: "answer", request_id: row.id, answers: list, ...(unavailable ? { unavailable: true } : {}) }, out);
+        if (!ans || !ans.ok || ans.status === "paused") {
+          out.replaceChildren(h("div", { class: "banner bad" }, h("strong", {}, "Not saved. "), ((ans && ans.reasons) || ["Something went wrong."]).join(" ")));
+          sendBtn.disabled = noneBtn.disabled = false;
+          return;
+        }
+        delete state.answerDrafts[row.id];
+        await loadPlans();
+        await openPlanDetail(row.id);
+        toast(ans.status === "ready_for_comparison" ? "All set: the request is complete. 🎉" : (ans.reasons && ans.reasons[0]) || "Saved.");
+        if (ans.status === "ready_for_comparison") confetti();
+      } catch (e) {
+        out.replaceChildren(h("div", { class: "banner bad" }, h("strong", {}, "Not saved. "), friendlyError(e), " Your answers are still in the boxes."));
+        sendBtn.disabled = noneBtn.disabled = false;
+      }
+    };
+    noneBtn.onclick = () => send(true);
+    const outcomeText = { unanswered: "unanswered", unavailable: "not available" };
+    const rounds = [...new Set(past.map((q) => q.input_version))];
+    return h("section", { class: "card questions", style: "--i:2", id: "questions" },
+      h("h2", {}, open.length ? "❓ Questions for you" : "💬 Your answers"),
+      open.length ? [
+        h("p", { class: "sub" }, "BudgetPilot needs these to plan. Answer what you can; you can leave a box empty. Your answers are added to what you first typed, which stays as it was."),
+        h("form", { onsubmit: (e) => { e.preventDefault(); send(false); } },
+          open.map((q) => {
+            const box = h("textarea", { id: `q-${q.id}`, rows: "2", maxlength: "2000", oninput: (e) => { drafts[q.id] = e.target.value; } }, drafts[q.id] || "");
+            boxes.set(q.id, box);
+            return h("div", { class: "q" },
+              h("label", { for: `q-${q.id}` }, h("span", { class: "q-no" }, `Q${q.question_no}`), q.question, q.required ? null : h("span", { class: "optional" }, " (nice to have)")),
+              h("div", { class: "why" }, h("strong", {}, "About: "), q.finding, q.why ? [" ", h("strong", {}, "Why: "), q.why] : null),
+              box);
+          }),
+          h("div", { class: "actions" }, noneBtn, sendBtn)),
+        out,
+      ] : row.status === "needs_details" ? h("p", { class: "muted" }, "Waiting for BudgetPilot's next questions. Click Continue above.") : null,
+      rounds.length ? h("div", { class: "past" },
+        h("h3", { class: "form-sub" }, "Earlier answers"),
+        rounds.map((v) => h("div", { class: "round" },
+          h("div", { class: "hint" }, `Round ${rounds.indexOf(v) + 1} · asked ${fmtWhen(past.find((q) => q.input_version === v).created_at)}`),
+          h("ul", { class: "plain" }, past.filter((q) => q.input_version === v).map((q) => {
+            const a = answerOf.get(q.id);
+            return h("li", {},
+              h("div", {}, h("span", { class: "q-no" }, `Q${q.question_no}`), q.question),
+              a.outcome === "answered"
+                ? h("div", { class: "answer" }, h("span", { class: "typed" }, a.answer_text), h("span", { class: "when" }, " · ", fmtWhen(a.answered_at)))
+                : h("div", { class: "answer muted" }, h("span", { class: "pill muted" }, outcomeText[a.outcome] || a.outcome), h("span", { class: "when" }, " · ", fmtWhen(a.answered_at))));
+          }))))) : null);
   }
 
   function planDetailView() {
@@ -1029,9 +1157,14 @@
     if (!pd || pd.id !== id || pd.loading) return shell(h("section", { class: "card empty" }, h("div", { class: "floaty", style: "font-size:2rem" }, "✈️"), h("p", { class: "muted" }, "Loading…")));
     if (!pd.data) return shell(h("section", { class: "card empty" }, h("div", { class: "art" }, "🔍"), h("h2", {}, "Request not found"), h("p", { class: "muted" }, pd.error || "It may belong to another copy of BudgetPilot.")));
     const { row, runs } = pd.data;
-    const t1 = runs.find((r) => r.task === "T1" && r.status === "completed");
-    const t2 = runs.find((r) => r.task === "T2" && r.status === "completed");
-    const canContinue = ["received", "registered", "held", "failed"].includes(row.status);
+    const questions = pd.data.questions || [], answers = pd.data.answers || [];
+    // The newest check: completed runs of the highest input version.
+    const latest = (task) => runs.filter((r) => r.task === task && r.status === "completed").sort((a, b) => (a.input_version ?? 1) - (b.input_version ?? 1) || a.id - b.id).pop();
+    const t1 = latest("T1");
+    const t2 = latest("T2");
+    const unavailableHold = row.status === "held" && String(row.hold_reason || "").startsWith("Details unavailable");
+    const hasOpen = questions.some((q) => q.input_version === row.input_version && !answers.some((a) => a.question_id === q.id));
+    const canContinue = (["received", "registered", "held", "failed"].includes(row.status) && !unavailableHold) || (row.status === "needs_details" && !hasOpen);
     const out = h("div", { "aria-live": "polite" });
     const contBtn = canContinue ? h("button", { class: "btn small", type: "button", onclick: async () => {
       contBtn.disabled = true;
@@ -1064,8 +1197,9 @@
         row.priorities ? h("p", {}, h("strong", {}, "Priorities: "), row.priorities) : null,
         row.stated_funds_text ? h("p", {}, h("strong", {}, "Available funds you typed: "), row.stated_funds_text) : null,
         row.photo_path ? h("p", { class: "hint" }, "📷 A calendar photo was attached.") : null),
+      questionsCard(row, questions, answers),
       t1 ? registrationCard(t1.output) : null,
-      t2 ? assessmentCard(t2.output) : null,
+      t2 ? assessmentCard(t2.output, (row.input_version ?? 1) > 1) : null,
       runsCard(runs));
   }
 

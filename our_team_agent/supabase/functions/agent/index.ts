@@ -2,10 +2,13 @@
 //
 // Group 1: readiness, off switch, test mode skeleton.
 // Group 3: a new planning request runs T1 (register inputs) then T2 (completeness check).
+// Group 4: when details are missing, T3 drafts one question per gap; answers start a new input
+//          version, and T1/T2 run again on the form plus every answer so far.
 //
 // GET     → readiness, without calling any AI (hosting-rules.md rule 14).
 // POST    → {action: "start", ...form}  a new planning request (treasurer only)
 //           {action: "continue", request_id}  run the next step (after a retry wait)
+//           {action: "answer", request_id, answers: [{question_id, text}], unavailable?: true}
 //           dry_run: true decides as usual but saves nothing (permission-rules.md rule 10);
 //           "model" may be one of TEST_MODELS, in test mode only.
 // OPTIONS → CORS preflight. Every answer carries CORS headers (rule 6).
@@ -19,7 +22,8 @@ import { createClient } from "npm:@supabase/supabase-js@2.117.2";
 import Anthropic from "npm:@anthropic-ai/sdk@0.131.0";
 import {
   readForm, checkFunds, checkRegistration, assess, t1Prompt, t2Prompt, T1_SCHEMA, T2_SCHEMA,
-  type PlanningForm, type Confirmation, type LatestRead, type Registration, type Assessment,
+  findingsFrom, t3Prompt, checkQuestions, readAnswers, T3_SCHEMA,
+  type PlanningForm, type Confirmation, type LatestRead, type Registration, type Assessment, type Answer,
 } from "./planning.ts";
 
 const CORS = {
@@ -32,7 +36,7 @@ const MODEL = "claude-haiku-5-5"; // chosen 2026-12-04 (Stage 5): cheapest, for 
 const TEST_MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
 const ATTEMPT_MS = 60_000;
 const MAX_ATTEMPTS = 3; // first try + 2 retries
-const RETRY_WAIT_S = 10;
+const RETRY_WAIT_S: Record<string, number> = { T1: 10, T2: 10, T3: 30 }; // per the task specifications
 
 function reply(body: Record<string, unknown>, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
@@ -158,6 +162,7 @@ type RunState = {
   started: number;
   usage: { model: string; input_tokens: number; output_tokens: number };
   checked: string[];
+  version: number; // input version: 1 for what was typed, +1 for each round of answers
 };
 
 function addUsage(st: RunState, u: Usage | undefined) {
@@ -174,26 +179,29 @@ async function setStatus(st: RunState, requestId: string | null, status: string,
 
 async function saveRun(st: RunState, requestId: string | null, row: Record<string, unknown>) {
   if (st.dryRun || !requestId) return;
-  const { error } = await db.from("task_runs").insert({ request_id: requestId, input_version: 1, ...row });
+  const { error } = await db.from("task_runs").insert({ request_id: requestId, input_version: st.version, ...row });
   if (error) throw new Error(error.message);
 }
 
-async function priorRuns(requestId: string | null, task: string) {
-  if (!requestId) return { done: null, attempts: 0 };
-  const { data } = await db.from("task_runs").select("attempt, status, output").eq("request_id", requestId).eq("task", task).eq("input_version", 1).order("attempt");
+async function priorRuns(st: RunState, requestId: string | null, task: string) {
+  if (!requestId || st.dryRun) return { done: null, attempts: 0 };
+  const { data } = await db.from("task_runs").select("attempt, status, output").eq("request_id", requestId).eq("task", task).eq("input_version", st.version).order("attempt");
   const rows = data ?? [];
   return { done: rows.find((r) => r.status === "completed") ?? null, attempts: rows.length };
 }
 
 // Runs one task attempt with the spec's retry rules. Returns the parsed AI data, or a reply to send.
-async function attempt(st: RunState, requestId: string | null, task: "T1" | "T2", system: string, user: string, schema: unknown, image: Anthropic.ImageBlockParam | null)
+async function attempt(st: RunState, requestId: string | null, task: "T1" | "T2" | "T3", system: string, user: string, schema: unknown, image: Anthropic.ImageBlockParam | null,
+  check?: (data: unknown) => string | null)
   : Promise<{ data: unknown; ms: number; usage: Usage } | { stop: Response }> {
-  const prior = await priorRuns(requestId, task);
+  const prior = await priorRuns(st, requestId, task);
   const n = prior.attempts + 1;
   if (n > MAX_ATTEMPTS) return { stop: await fail(st, requestId, task, `${task} already used all ${MAX_ATTEMPTS} attempts.`) };
   const t0 = Date.now();
   try {
     const out = await callModel(st.model, system, user, schema, image);
+    const problem = check ? check(out.data) : null;
+    if (problem) throw Object.assign(new Retryable(problem), { usage: out.usage });
     addUsage(st, out.usage);
     return { data: out.data, ms: Date.now() - t0, usage: out.usage };
   } catch (err) {
@@ -203,18 +211,22 @@ async function attempt(st: RunState, requestId: string | null, task: "T1" | "T2"
     const base = { task, attempt: n, error: (err as Error).message, model: st.model, input_tokens: u?.input_tokens ?? null, output_tokens: u?.output_tokens ?? null, ms };
     if (err instanceof Retryable && n < MAX_ATTEMPTS) {
       await saveRun(st, requestId, { ...base, status: "retry_scheduled" });
-      st.checked.push(`${task} attempt ${n}: ${(err as Error).message} Retry in ${RETRY_WAIT_S} s.`);
-      return { stop: done(st, requestId, "retrying", [`${(err as Error).message} BudgetPilot will try again in ${RETRY_WAIT_S} seconds (attempt ${n + 1} of ${MAX_ATTEMPTS}).`], { retry_in_seconds: RETRY_WAIT_S }) };
+      const wait = RETRY_WAIT_S[task];
+      st.checked.push(`${task} attempt ${n}: ${(err as Error).message} Retry in ${wait} s.`);
+      return { stop: done(st, requestId, "retrying", [`${(err as Error).message} BudgetPilot will try again in ${wait} seconds (attempt ${n + 1} of ${MAX_ATTEMPTS}).`], { retry_in_seconds: wait }) };
     }
     await saveRun(st, requestId, { ...base, status: "failed" });
     return { stop: await fail(st, requestId, task, (err as Error).message) };
   }
 }
 
+const TASK_LABEL: Record<string, string> = { T1: "Registering the request", T2: "The completeness check", T3: "Drafting your questions" };
 async function fail(st: RunState, requestId: string | null, task: string, why: string): Promise<Response> {
-  const reason = `${task === "T1" ? "Registering the request" : "The completeness check"} didn't finish: ${why} What you typed is kept.`;
-  await setStatus(st, requestId, "failed", reason);
-  return done(st, requestId, "failed", [reason]);
+  // T3: no partial or unchecked questions are shown; the request is held for the treasurer.
+  const status = task === "T3" ? "held" : "failed";
+  const reason = `${TASK_LABEL[task] ?? task} didn't finish: ${why} What you typed is kept.`;
+  await setStatus(st, requestId, status, reason);
+  return done(st, requestId, status, [reason]);
 }
 
 function done(st: RunState, requestId: string | null, status: string, reasons: string[], extra: Record<string, unknown> = {}): Response {
@@ -244,7 +256,7 @@ async function runWorkflow(st: RunState, requestId: string | null, form: Plannin
 
   // ---- T1 · Register supplied budget inputs ----
   let registration: Registration;
-  const t1Prior = await priorRuns(requestId, "T1");
+  const t1Prior = await priorRuns(st, requestId, "T1");
   if (t1Prior.done) {
     registration = t1Prior.done.output as Registration;
     st.checked.push("T1 already completed; reused.");
@@ -265,7 +277,7 @@ async function runWorkflow(st: RunState, requestId: string | null, form: Plannin
   }
 
   // ---- T2 · Check input completeness ----
-  const t2Prior = await priorRuns(requestId, "T2");
+  const t2Prior = await priorRuns(st, requestId, "T2");
   let assessment: Assessment;
   if (t2Prior.done) {
     assessment = t2Prior.done.output as Assessment;
@@ -281,9 +293,85 @@ async function runWorkflow(st: RunState, requestId: string | null, form: Plannin
     assessment = assess(registration, null, r.data);
     await saveRun(st, requestId, { task: "T2", attempt: t2Prior.attempts + 1, status: "completed", output: assessment, model: st.model, input_tokens: r.usage.input_tokens, output_tokens: r.usage.output_tokens, ms: r.ms });
   }
-  const status = assessment.sufficient ? "ready_for_comparison" : "needs_details";
-  await setStatus(st, requestId, status, null);
-  return done(st, requestId, status, [assessment.next_label], { registration, assessment });
+  if (assessment.sufficient) {
+    await setStatus(st, requestId, "ready_for_comparison", null);
+    return done(st, requestId, "ready_for_comparison", [assessment.next_label], { registration, assessment });
+  }
+
+  // ---- T3 · Request missing details (questions shown in the app; plan P2) ----
+  const findings = findingsFrom(registration, assessment);
+  if (!findings.length) {
+    const why = "The check found gaps but nothing BudgetPilot can ask about. Please look at the request.";
+    await setStatus(st, requestId, "held", why);
+    return done(st, requestId, "held", [why], { registration, assessment });
+  }
+  const existing = await openQuestions(st, requestId);
+  if (existing.length) {
+    await setStatus(st, requestId, "needs_details", null);
+    return done(st, requestId, "needs_details", [`${existing.length} question${existing.length === 1 ? "" : "s"} for you.`], { registration, assessment, questions: existing });
+  }
+  if (await aiRunsToday() >= cap) {
+    const why = `The daily AI limit (${cap}) is reached before BudgetPilot could draft your questions. Continue tomorrow or raise the limit.`;
+    await setStatus(st, requestId, "held", why);
+    return done(st, requestId, "held", [why], { registration, assessment });
+  }
+  const t3Prior = await priorRuns(st, requestId, "T3");
+  if (t3Prior.done) {
+    const why = "BudgetPilot already asked its questions for this version and they were closed. Start a new request with the missing details.";
+    await setStatus(st, requestId, "held", why);
+    return done(st, requestId, "held", [why], { registration, assessment });
+  }
+  const p3 = t3Prompt(findings, registration);
+  let checkedQs: ReturnType<typeof checkQuestions>["questions"] = [];
+  const r3 = await attempt(st, requestId, "T3", p3.system, p3.user, T3_SCHEMA, null, (data) => {
+    const c = checkQuestions(data, findings, form);
+    checkedQs = c.questions;
+    return c.problem;
+  });
+  if ("stop" in r3) return r3.stop;
+  const firstNo = await nextQuestionNo(st, requestId);
+  const rows = checkedQs.map((q, i) => ({ ...q, question_no: firstNo + i }));
+  if (!st.dryRun && requestId) {
+    // All questions in one insert: either every question is saved or none is.
+    const { error } = await db.from("clarification_questions").insert(rows.map((q) => ({
+      request_id: requestId, input_version: st.version, question_no: q.question_no, finding_id: q.finding_id,
+      finding: q.finding, related_input: q.related_input || null, question: q.question, why: q.why || null, required: q.required,
+    })));
+    if (error) throw new Error(`Could not save the questions: ${error.message}`);
+  }
+  await saveRun(st, requestId, { task: "T3", attempt: t3Prior.attempts + 1, status: "completed", output: { findings, questions: rows }, model: st.model, input_tokens: r3.usage.input_tokens, output_tokens: r3.usage.output_tokens, ms: r3.ms });
+  await setStatus(st, requestId, "needs_details", null);
+  return done(st, requestId, "needs_details", [`${rows.length} question${rows.length === 1 ? "" : "s"} for you.`], { registration, assessment, questions: rows });
+}
+
+// Questions for the current input version that have no answer yet.
+async function openQuestions(st: RunState, requestId: string | null) {
+  if (!requestId || st.dryRun) return [];
+  const { data: qs } = await db.from("clarification_questions").select("id, question_no, finding_id, finding, question, why, required").eq("request_id", requestId).eq("input_version", st.version).order("question_no");
+  if (!qs?.length) return [];
+  const { data: as } = await db.from("clarification_answers").select("question_id").in("question_id", qs.map((q) => q.id));
+  const answered = new Set((as ?? []).map((a) => a.question_id));
+  return qs.filter((q) => !answered.has(q.id));
+}
+
+async function nextQuestionNo(st: RunState, requestId: string | null): Promise<number> {
+  if (!requestId || st.dryRun) return 1;
+  const { data } = await db.from("clarification_questions").select("question_no").eq("request_id", requestId).order("question_no", { ascending: false }).limit(1).maybeSingle();
+  return (data?.question_no ?? 0) + 1;
+}
+
+// Every answered question so far, as extra sources for T1.
+async function answersSoFar(requestId: string): Promise<Answer[]> {
+  const { data: as } = await db.from("clarification_answers").select("question_id, answer_text").eq("request_id", requestId).eq("outcome", "answered");
+  if (!as?.length) return [];
+  const { data: qs } = await db.from("clarification_questions").select("id, question_no, question").in("id", as.map((a) => a.question_id));
+  const byId = new Map((qs ?? []).map((q) => [q.id, q]));
+  return as.map((a) => ({ no: byId.get(a.question_id)?.question_no ?? 0, question: byId.get(a.question_id)?.question ?? "", text: a.answer_text as string }))
+    .filter((a) => a.no > 0).sort((x, y) => x.no - y.no);
+}
+
+function formFromRow(row: Record<string, unknown>, answers: Answer[]): PlanningForm {
+  return { title: row.title as string, request_text: row.request_text as string, events: row.events as PlanningForm["events"], priorities: (row.priorities as string) ?? "", stated_funds_text: (row.stated_funds_text as string) ?? "", answers };
 }
 
 Deno.serve(async (req) => {
@@ -328,7 +416,7 @@ Deno.serve(async (req) => {
     if (who?.role !== "treasurer") {
       return reply({ ok: false, status: "refused", reasons: ["Only the signed-in treasurer can send a planning request."], dry_run: dryRun, ms: ms(), usage: null }, 401);
     }
-    const st: RunState = { dryRun, model, started, usage: { model, input_tokens: 0, output_tokens: 0 }, checked: [] };
+    const st: RunState = { dryRun, model, started, usage: { model, input_tokens: 0, output_tokens: 0 }, checked: [], version: 1 };
     const action = String(body.action ?? "start");
 
     if (action === "continue") {
@@ -336,14 +424,59 @@ Deno.serve(async (req) => {
       const id = String(body.request_id ?? "");
       const { data: row } = await db.from("planning_requests").select("*").eq("id", id).maybeSingle();
       if (!row) return reply({ ok: false, status: "refused", reasons: ["No such planning request."], ms: ms(), usage: null }, 404);
-      if (["needs_details", "ready_for_comparison"].includes(row.status)) {
+      st.version = row.input_version;
+      if (row.status === "held" && String(row.hold_reason ?? "").startsWith("Details unavailable")) {
+        return reply({ ok: false, status: "refused", request_id: id, reasons: ["You marked these details unavailable. Start a new request when you have them."], dry_run: false, ms: ms(), usage: null }, 400);
+      }
+      if (row.status === "ready_for_comparison" || (row.status === "needs_details" && (await openQuestions(st, id)).length)) {
         return reply({ ok: true, status: row.status, request_id: id, reasons: ["This request has already been checked."], checked: [], dry_run: false, ms: ms(), usage: null });
       }
-      const form: PlanningForm = { title: row.title, request_text: row.request_text, events: row.events, priorities: row.priorities ?? "", stated_funds_text: row.stated_funds_text ?? "" };
-      return await runWorkflow(st, id, form, row.photo_path);
+      return await runWorkflow(st, id, formFromRow(row, await answersSoFar(id)), row.photo_path);
     }
 
-    if (action !== "start") return reply({ ok: false, status: "refused", reasons: ['Unknown action. Use "start" or "continue".'], ms: ms(), usage: null }, 400);
+    if (action === "answer") {
+      const id = String(body.request_id ?? "");
+      const { data: row } = await db.from("planning_requests").select("*").eq("id", id).maybeSingle();
+      if (!row) return reply({ ok: false, status: "refused", reasons: ["No such planning request."], dry_run: dryRun, ms: ms(), usage: null }, 404);
+      st.version = row.input_version;
+      const open = row.status === "needs_details" ? await openQuestions({ ...st, dryRun: false }, id) : [];
+      if (!open.length) return reply({ ok: false, status: "refused", reasons: ["This request has no open questions."], dry_run: dryRun, ms: ms(), usage: null }, 400);
+      const settings = await readSettings();
+      if (settings.paused === true) return reply({ ok: true, status: "paused", request_id: id, reasons: ["BudgetPilot is paused by the treasurer. Your answers weren't saved; they're still on the page."], dry_run: dryRun, ms: ms(), usage: null });
+      const { answers, errors } = readAnswers(body, open.map((q) => q.id));
+      if (errors.length) return reply({ ok: false, status: "refused", reasons: errors, dry_run: dryRun, ms: ms(), usage: null }, 400);
+      const unavailable = body.unavailable === true;
+      const given = answers.filter((a) => a.text);
+      if (!unavailable && !given.length) return reply({ ok: false, status: "refused", reasons: ["Answer at least one question, or choose \"I don't have these details\"."], dry_run: dryRun, ms: ms(), usage: null }, 400);
+      if (!dryRun) {
+        const { error } = await db.from("clarification_answers").insert(answers.map((a) => ({
+          question_id: a.question_id, request_id: id, answered_by: who.id,
+          outcome: a.text ? "answered" : unavailable ? "unavailable" : "unanswered", answer_text: a.text,
+        })));
+        if (error) {
+          if (/one_answer_per_question|duplicate/.test(error.message)) return reply({ ok: false, status: "refused", reasons: ["These questions were already answered."], ms: ms(), usage: null }, 409);
+          throw new Error(`Could not save your answers: ${error.message}`);
+        }
+      }
+      if (unavailable) {
+        const missing = open.filter((q) => !answers.find((a) => a.question_id === q.id)?.text).map((q) => `Q${q.question_no} ${q.finding}`);
+        const why = `Details unavailable${missing.length ? ` for: ${missing.join("; ")}` : ""}. Held until you can add them in a new request.`;
+        await setStatus(st, id, "held", why);
+        return done(st, id, "held", [why]);
+      }
+      // A new input version: what was typed stays as it was; T1/T2 run on it plus every answer so far.
+      const prior = dryRun ? [] : await answersSoFar(id);
+      const inMemory: Answer[] = dryRun ? [...await answersSoFar(id), ...given.map((a) => { const q = open.find((x) => x.id === a.question_id)!; return { no: q.question_no, question: q.question, text: a.text as string }; })] : prior;
+      if (!dryRun) {
+        const { error } = await db.from("planning_requests").update({ input_version: row.input_version + 1, status: "received", hold_reason: null }).eq("id", id);
+        if (error) throw new Error(`Could not start the re-check: ${error.message}`);
+      }
+      st.version = row.input_version + 1;
+      st.checked.push(`answers: ${given.length} answered, ${answers.length - given.length} unanswered; input version ${st.version}`);
+      return await runWorkflow(st, id, formFromRow(row, inMemory), row.photo_path);
+    }
+
+    if (action !== "start") return reply({ ok: false, status: "refused", reasons: ['Unknown action. Use "start", "continue" or "answer".'], ms: ms(), usage: null }, 400);
 
     const { form, errors } = readForm(body);
     if (errors.length) return reply({ ok: false, status: "refused", reasons: errors, dry_run: dryRun, ms: ms(), usage: null }, 400);
