@@ -8,7 +8,7 @@ task_owner: "Keanu Widjaja"
 
 # Agent Inference Configuration
 Provider: "Anthropic"
-Model: "claude-sonnet-5-5"
+Model: "claude-haiku-5-5"
 Role: "Assess registered budget inputs against predefined completeness criteria, identify missing, conflicting, or unclear information, and produce the Budget input completeness assessment without inventing values."
 Maximum inference requests per task run: "3, including the initial request and up to two retries."
 On inference failure or exhausted limits: "Record unresolved status, preserve the inputs and failure details, and mark any partial assessment incomplete. Hand off to the organization’s treasurer or authorized event organizer for manual assessment."
@@ -36,7 +36,7 @@ On inference failure or exhausted limits: "Record unresolved status, preserve th
 ### Tool 1
 
 - **Tool name:** check_input_completeness
-- **Tool type:** Language-model call using Anthropic’s claude-sonnet-5-5.
+- **Tool type:** Language-model call using Anthropic’s claude-haiku-5-5.
 - **Supports these permitted subtasks:** Assess input completeness; Identify missing, conflicting, or unclear details; Produce completeness assessment
 - **Allowed use:** Read Registered budget planning inputs from T1 and predefined completeness criteria. Create the Budget input completeness assessment in the workflow record for routing to T3 or T4.
 - **Prohibited use:** Invent missing values, alter original inputs, resolve conflicts without supporting evidence, change requester priorities, access unapproved sources, or make purchases or transfers.

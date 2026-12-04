@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "budgetpilot-site",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "http.server", "5500", "--bind", "127.0.0.1", "--directory", "our_team_agent/site"],
+      "port": 5500,
+      "url": "http://localhost:5500"
+    }
+  ]
+}

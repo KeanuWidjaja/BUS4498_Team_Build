@@ -1,0 +1,115 @@
+{
+  "synthetic": true,
+  "request_id": "EX-002",
+  "status": "drafted",
+  "hold_reasons": [],
+  "failure_note": null,
+  "currency": "USD",
+  "available_funds": 1200,
+  "reserve_percent": 10,
+  "spending_limit": 1080,
+  "options": [
+    {
+      "id": "A",
+      "name": "Festival food and crafts covered",
+      "summary": "Covers the festival's food and craft kits in full and funds both socials at last year's boba cost.",
+      "allocations": [
+        {"event": "Mid-Autumn Festival", "category": "Food", "amount": 425, "funding_source": "Boba fundraiser", "basis": "supplied", "is_estimate": false, "note": "Part of the $450 request."},
+        {"event": "Mid-Autumn Festival", "category": "Food", "amount": 25, "funding_source": "ASI allocation", "basis": "supplied", "is_estimate": false, "note": "Rest of the $450 request."},
+        {"event": "Mid-Autumn Festival", "category": "Decorations", "amount": 75, "funding_source": "Boba fundraiser", "basis": "adjusted", "is_estimate": false, "note": "Requested $120."},
+        {"event": "Mid-Autumn Festival", "category": "Supplies", "amount": 60, "funding_source": "ASI allocation", "basis": "supplied", "is_estimate": false, "note": "As requested."},
+        {"event": "Mid-Autumn Festival", "category": "Marketing", "amount": 35, "funding_source": "ASI allocation", "basis": "adjusted", "is_estimate": false, "note": "Requested $40."},
+        {"event": "Boba Social 1", "category": "Food", "amount": 210, "funding_source": "ASI allocation", "basis": "past_spending", "is_estimate": false, "note": "Last year's average; the shop now quotes $260."},
+        {"event": "Boba Social 1", "category": "Supplies", "amount": 20, "funding_source": "ASI allocation", "basis": "supplied", "is_estimate": false, "note": "As requested."},
+        {"event": "Boba Social 2", "category": "Food", "amount": 210, "funding_source": "ASI allocation", "basis": "past_spending", "is_estimate": false, "note": "Last year's average; the shop now quotes $260."},
+        {"event": "Boba Social 2", "category": "Supplies", "amount": 20, "funding_source": "ASI allocation", "basis": "supplied", "is_estimate": false, "note": "As requested."}
+      ],
+      "total": 1080,
+      "unallocated": 0,
+      "over_limit": false,
+      "over_funds": false,
+      "shortfall": 0,
+      "needs_treasurer_signoff": false,
+      "assumptions": [
+        {"text": "Fundraiser and ASI money can both pay for any event; this option puts the $500 fundraiser toward the festival and pays the socials from ASI.", "basis": "rule", "is_estimate": false},
+        {"text": "Each social can order less boba (about $210 worth) at the new price; how many drinks that buys is an estimate.", "basis": "estimate", "is_estimate": true}
+      ],
+      "gains": ["The festival, the first stated priority, gets its full food and craft requests.", "Both socials still happen."],
+      "underfunded": [
+        {"item": "Boba at each social", "gap_amount": 50, "note": "$50 below the shop's $260 quote per social (estimate), so fewer drinks."},
+        {"item": "Festival decorations", "gap_amount": 45, "note": "$75 of the $120 requested."},
+        {"item": "Festival marketing", "gap_amount": 5, "note": "$35 of the $40 requested."}
+      ]
+    },
+    {
+      "id": "B",
+      "name": "Both socials as quoted",
+      "summary": "Funds both socials at the shop's quote and fits the festival into the remaining money.",
+      "allocations": [
+        {"event": "Boba Social 1", "category": "Food", "amount": 260, "funding_source": "ASI allocation", "basis": "supplied", "is_estimate": true, "note": "The shop's current quote, an estimate until ordered."},
+        {"event": "Boba Social 1", "category": "Supplies", "amount": 20, "funding_source": "ASI allocation", "basis": "supplied", "is_estimate": false, "note": "As requested."},
+        {"event": "Boba Social 2", "category": "Food", "amount": 260, "funding_source": "ASI allocation", "basis": "supplied", "is_estimate": true, "note": "The shop's current quote, an estimate until ordered."},
+        {"event": "Boba Social 2", "category": "Supplies", "amount": 20, "funding_source": "ASI allocation", "basis": "supplied", "is_estimate": false, "note": "As requested."},
+        {"event": "Mid-Autumn Festival", "category": "Food", "amount": 405, "funding_source": "Boba fundraiser", "basis": "adjusted", "is_estimate": false, "note": "Requested $450."},
+        {"event": "Mid-Autumn Festival", "category": "Decorations", "amount": 55, "funding_source": "Boba fundraiser", "basis": "adjusted", "is_estimate": false, "note": "Requested $120."},
+        {"event": "Mid-Autumn Festival", "category": "Supplies", "amount": 40, "funding_source": "Boba fundraiser", "basis": "supplied", "is_estimate": false, "note": "Part of the $60 request."},
+        {"event": "Mid-Autumn Festival", "category": "Supplies", "amount": 20, "funding_source": "ASI allocation", "basis": "supplied", "is_estimate": false, "note": "Rest of the $60 request."}
+      ],
+      "total": 1080,
+      "unallocated": 0,
+      "over_limit": false,
+      "over_funds": false,
+      "shortfall": 0,
+      "needs_treasurer_signoff": false,
+      "assumptions": [
+        {"text": "The boba shop's $260 quote per social holds when ordered (estimate).", "basis": "estimate", "is_estimate": true},
+        {"text": "Fundraiser and ASI money can both pay for any event; which source pays for which event does not change the totals.", "basis": "rule", "is_estimate": false}
+      ],
+      "gains": ["Both socials, the second stated priority, get the full quoted boba order.", "The festival's craft kits are fully covered."],
+      "underfunded": [
+        {"item": "Festival food", "gap_amount": 45, "note": "$405 of the $450 requested, for the month's main event."},
+        {"item": "Festival decorations", "gap_amount": 65, "note": "$55 of the $120 requested."},
+        {"item": "Festival marketing", "gap_amount": 40, "note": "Not funded; the event relies on free posts."}
+      ]
+    },
+    {
+      "id": "C",
+      "name": "Nearly everything as requested, using the reserve",
+      "summary": "Funds every request except decorations (held to the 15% cap) by spending the whole $120 emergency reserve.",
+      "allocations": [
+        {"event": "Mid-Autumn Festival", "category": "Food", "amount": 410, "funding_source": "Boba fundraiser", "basis": "supplied", "is_estimate": false, "note": "Part of the $450 request."},
+        {"event": "Mid-Autumn Festival", "category": "Food", "amount": 40, "funding_source": "ASI allocation", "basis": "supplied", "is_estimate": false, "note": "Rest of the $450 request."},
+        {"event": "Mid-Autumn Festival", "category": "Decorations", "amount": 90, "funding_source": "Boba fundraiser", "basis": "rule", "is_estimate": false, "note": "Requested $120; held under the 15% decorations cap."},
+        {"event": "Mid-Autumn Festival", "category": "Supplies", "amount": 60, "funding_source": "ASI allocation", "basis": "supplied", "is_estimate": false, "note": "As requested."},
+        {"event": "Mid-Autumn Festival", "category": "Marketing", "amount": 40, "funding_source": "ASI allocation", "basis": "supplied", "is_estimate": false, "note": "As requested."},
+        {"event": "Boba Social 1", "category": "Food", "amount": 260, "funding_source": "ASI allocation", "basis": "supplied", "is_estimate": true, "note": "The shop's current quote, an estimate until ordered."},
+        {"event": "Boba Social 1", "category": "Supplies", "amount": 20, "funding_source": "ASI allocation", "basis": "supplied", "is_estimate": false, "note": "As requested."},
+        {"event": "Boba Social 2", "category": "Food", "amount": 260, "funding_source": "ASI allocation", "basis": "supplied", "is_estimate": true, "note": "The shop's current quote, an estimate until ordered."},
+        {"event": "Boba Social 2", "category": "Supplies", "amount": 20, "funding_source": "ASI allocation", "basis": "supplied", "is_estimate": false, "note": "As requested."}
+      ],
+      "total": 1200,
+      "unallocated": 0,
+      "over_limit": true,
+      "over_funds": false,
+      "shortfall": 120,
+      "needs_treasurer_signoff": true,
+      "assumptions": [
+        {"text": "No unexpected cost arises this month, because no reserve would be left (estimate of risk).", "basis": "estimate", "is_estimate": true},
+        {"text": "The boba shop's $260 quote per social holds when ordered (estimate).", "basis": "estimate", "is_estimate": true}
+      ],
+      "gains": ["Every event gets its full request except festival decorations."],
+      "underfunded": [
+        {"item": "Emergency reserve", "gap_amount": 120, "note": "Uses the entire $120 reserve; $120 over the $1,080 spending limit. Needs the treasurer's sign-off."},
+        {"item": "Festival decorations", "gap_amount": 30, "note": "$90 of the $120 requested, held under the 15% cap."}
+      ]
+    }
+  ],
+  "lessons_applied": [],
+  "unresolved": [
+    "The $120 decorations request is above the 15% decorations cap in every option; the reviewer may want to confirm the cap applies to this festival."
+  ],
+  "notes_for_reviewer": [
+    "The requested total is $1,230: $150 above the $1,080 spending limit and $30 above the $1,200 available funds.",
+    "Option C is over the spending limit by $120 and needs the treasurer's sign-off before it can be released."
+  ]
+}
