@@ -25,7 +25,9 @@ All board members will be able to see what the agent gives, but the treasurer is
 
 ## External tools and applications
 
-None: our agent uses no external tools or applications.
+| # | Tool or application | What the agent uses it for | What it does with it | Most sensitive data it touches | How it connects |
+|---|---|---|---|---|---|
+| 1 | Google Spreadsheets | BudgetPilot reads the Money Mastersheet in read-only mode to analyze historical and planned spending. It does not write to or modify the spreadsheet. Because the data may not be current, the system displays the last update date and requires the treasurer to confirm current funds before making recommendations about available spending. | Reads from it | Confidential | A sign-in (OAuth) |
 
 ## Files people upload
 

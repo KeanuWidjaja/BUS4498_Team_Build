@@ -4,7 +4,7 @@ Written in plain words with the BUS 4498 Agent Builder Kit. Our AI assistant bui
 
 - Agent: For individuals and organizations managing recurring expenses, reduce average monthly overspending across food, clothing, events, and similar categories by 25%, measured by the difference between planned and actual spending, moving from a baseline established during the user’s first month to the target within 90 days, without making purchases or financial transfers, overriding user priorities, or presenting estimates as guaranteed outcomes. The agent will read receipts, have access to refund requests, and have access to fundraiser information. (`our_team_agent`)
 - Owner, who answers for this agent: Keanu Widjaja
-- Written on: November 8, 2026
+- Written on: December 4, 2026
 
 ## 1. May (on its own)
 

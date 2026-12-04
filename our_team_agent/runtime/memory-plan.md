@@ -7,9 +7,10 @@ Written in plain words with the BUS 4498 Agent Builder Kit. Our AI assistant des
 | # | What | Kind | Where it lives | Who can change it | When it expires |
 |---|---|---|---|---|---|
 | 1 | The organization’s approved budget rules, spending categories, and financial limits | Knowledge it reads | A file only we change | Only the builders | Never |
-| 2 | Current budget limits, available funds, and spending priorities | Knowledge it reads | A table a person keeps current | A business person | When a newer record replaces it |
-| 3 | Planned and actual spending for each event | What happened | A table the agent writes | The agent itself | When a newer record replaces it |
+| 2 | Current budget limits, available funds, and spending priorities, read from the Money Mastersheet (Google Sheets); the treasurer confirms current funds in the app before each recommendation | Knowledge it reads | A table a person keeps current | A business person | When a newer record replaces it |
+| 3 | Actual spending and reimbursements for each event, read from the Money Mastersheet (Google Sheets) | Knowledge it reads | A table a person keeps current | A business person | When a newer record replaces it |
 | 4 | Lessons from past events, such as underestimated food costs | Lessons it learns | A lessons table the agent writes | The agent, from a trusted outcome | After a date or deadline |
+| 5 | Planned spending, recommendations, and the treasurer's post-event reviews for each event | What happened | A table the agent writes | The agent itself | When a newer record replaces it |
 
 ## Lessons it learns
 
