@@ -351,3 +351,17 @@ details.runs table { margin-top: 10px; }
 .questions .round li { padding: 6px 0; }
 .questions .answer { margin: 4px 0 0 3em; white-space: pre-wrap; }
 .questions .round ul.plain { list-style: none; padding-left: 0; }
+
+/* ---------- Group 5: comparison and options ---------- */
+.options { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 12px; }
+.option { border: 1px solid var(--line); border-radius: 16px; padding: 14px; background: var(--surface); }
+.option.over { border-color: var(--warn, #d97706); }
+.opt-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.option table.alloc { width: 100%; margin: 8px 0; }
+.option table.alloc td { padding: 6px 0; border-top: 1px solid var(--line); vertical-align: top; }
+.opt-total { display: flex; justify-content: space-between; padding: 4px 0; }
+.tag.est { background: var(--warn-soft, #fef3c7); }
+.option table.alloc { min-width: 0; table-layout: fixed; }
+.option table.alloc td.num { width: 96px; text-align: right; }
+.option { min-width: 0; overflow-wrap: anywhere; }
+.option table.alloc td { white-space: normal; }

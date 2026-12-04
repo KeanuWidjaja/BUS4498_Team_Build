@@ -25,18 +25,19 @@ import {
   findingsFrom, t3Prompt, checkQuestions, readAnswers, T3_SCHEMA,
   type PlanningForm, type Confirmation, type LatestRead, type Registration, type Assessment, type Answer,
 } from "./planning.ts";
+import { comparePast, limits, t5Prompt, checkOptions, T5_SCHEMA, type Comparison, type Draft, type PastEvent } from "./options.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 };
-const STATUSES = ["paused", "not_ready", "refused", "held", "retrying", "failed", "needs_details", "ready_for_comparison"];
+const STATUSES = ["paused", "not_ready", "refused", "held", "retrying", "failed", "needs_details", "ready_for_comparison", "options_ready", "needs_signoff"];
 const MODEL = "claude-haiku-5-5"; // chosen 2026-12-04 (Stage 5): cheapest, for every AI task
 const TEST_MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
 const ATTEMPT_MS = 60_000;
 const MAX_ATTEMPTS = 3; // first try + 2 retries
-const RETRY_WAIT_S: Record<string, number> = { T1: 10, T2: 10, T3: 30 }; // per the task specifications
+const RETRY_WAIT_S: Record<string, number> = { T1: 10, T2: 10, T3: 30, T5: 10 }; // per the task specifications
 
 function reply(body: Record<string, unknown>, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
@@ -191,7 +192,7 @@ async function priorRuns(st: RunState, requestId: string | null, task: string) {
 }
 
 // Runs one task attempt with the spec's retry rules. Returns the parsed AI data, or a reply to send.
-async function attempt(st: RunState, requestId: string | null, task: "T1" | "T2" | "T3", system: string, user: string, schema: unknown, image: Anthropic.ImageBlockParam | null,
+async function attempt(st: RunState, requestId: string | null, task: "T1" | "T2" | "T3" | "T5", system: string, user: string, schema: unknown, image: Anthropic.ImageBlockParam | null,
   check?: (data: unknown) => string | null)
   : Promise<{ data: unknown; ms: number; usage: Usage } | { stop: Response }> {
   const prior = await priorRuns(st, requestId, task);
@@ -220,10 +221,11 @@ async function attempt(st: RunState, requestId: string | null, task: "T1" | "T2"
   }
 }
 
-const TASK_LABEL: Record<string, string> = { T1: "Registering the request", T2: "The completeness check", T3: "Drafting your questions" };
+const TASK_LABEL: Record<string, string> = { T1: "Registering the request", T2: "The completeness check", T3: "Drafting your questions", T5: "T5 failed: drafting budget options" };
 async function fail(st: RunState, requestId: string | null, task: string, why: string): Promise<Response> {
   // T3: no partial or unchecked questions are shown; the request is held for the treasurer.
-  const status = task === "T3" ? "held" : "failed";
+  // T5: never passed on to review; held for the treasurer (R12).
+  const status = task === "T3" || task === "T5" ? "held" : "failed";
   const reason = `${TASK_LABEL[task] ?? task} didn't finish: ${why} What you typed is kept.`;
   await setStatus(st, requestId, status, reason);
   return done(st, requestId, status, [reason]);
@@ -295,7 +297,7 @@ async function runWorkflow(st: RunState, requestId: string | null, form: Plannin
   }
   if (assessment.sufficient) {
     await setStatus(st, requestId, "ready_for_comparison", null);
-    return done(st, requestId, "ready_for_comparison", [assessment.next_label], { registration, assessment });
+    return await optionsStep(st, requestId, settings, cap, registration, assessment);
   }
 
   // ---- T3 · Request missing details (questions shown in the app; plan P2) ----
@@ -333,16 +335,71 @@ async function runWorkflow(st: RunState, requestId: string | null, form: Plannin
   const rows = checkedQs.map((q, i) => ({ ...q, question_no: firstNo + i }));
   if (!st.dryRun && requestId) {
     // All questions in one insert: either every question is saved or none is.
-    const { error } = await db.from("clarification_questions").insert(rows.map((q) => ({
+    const { data: saved, error } = await db.from("clarification_questions").insert(rows.map((q) => ({
       request_id: requestId, input_version: st.version, question_no: q.question_no, finding_id: q.finding_id,
       finding: q.finding, related_input: q.related_input || null, question: q.question, why: q.why || null, required: q.required,
-    })));
+    }))).select("id, question_no");
     if (error) throw new Error(`Could not save the questions: ${error.message}`);
+    for (const r of rows) (r as Record<string, unknown>).id = saved?.find((x) => x.question_no === r.question_no)?.id;
   }
   await saveRun(st, requestId, { task: "T3", attempt: t3Prior.attempts + 1, status: "completed", output: { findings, questions: rows }, model: st.model, input_tokens: r3.usage.input_tokens, output_tokens: r3.usage.output_tokens, ms: r3.ms });
   await setStatus(st, requestId, "needs_details", null);
   return done(st, requestId, "needs_details", [`${rows.length} question${rows.length === 1 ? "" : "s"} for you.`], { registration, assessment, questions: rows });
 }
+
+// ---- T4 · Compare planned and past spending (code), then T5 · Draft budget options ----
+async function optionsStep(st: RunState, requestId: string | null, settings: Record<string, unknown>, cap: number, registration: Registration, assessment: Assessment): Promise<Response> {
+  const extra = { registration, assessment } as Record<string, unknown>;
+  let comparison: Comparison;
+  const t4Prior = await priorRuns(st, requestId, "T4");
+  if (t4Prior.done) comparison = t4Prior.done.output as Comparison;
+  else {
+    const confId = registration.funds?.confirmation_id;
+    const { data: conf } = confId ? await db.from("funds_confirmations").select("sheet_read_id").eq("id", confId).maybeSingle() : { data: null };
+    const { data: read } = conf ? await db.from("sheet_reads").select("id, events").eq("id", conf.sheet_read_id).maybeSingle() : { data: null };
+    const past: PastEvent[] = (Array.isArray(read?.events) ? read.events : []).map((e: Record<string, unknown>) => ({ row: Number(e.row), event: String(e.event ?? ""), planned_cents: (e.planned_cents as number) ?? null, actual_cents: (e.actual_cents as number) ?? null }));
+    comparison = comparePast(registration, past, read ? `Money Mastersheet read ${read.id}` : null);
+    await saveRun(st, requestId, { task: "T4", attempt: t4Prior.attempts + 1, status: "completed", output: comparison, model: null, input_tokens: null, output_tokens: null, ms: 0 });
+    st.checked.push(`T4 compared ${comparison.rows.length} events with ${past.length} past events (code, no AI).`);
+  }
+  extra.comparison = comparison;
+  if (!registration.funds) {
+    const why = "Starting funds aren't confirmed, so no options can be drafted.";
+    await setStatus(st, requestId, "held", why);
+    return done(st, requestId, "held", [why], extra);
+  }
+  const lim = limits(registration.funds.total_cents, Number(settings.reserve_percent ?? 10));
+  let draft: Draft;
+  const t5Prior = await priorRuns(st, requestId, "T5");
+  if (t5Prior.done) draft = t5Prior.done.output as Draft;
+  else {
+    if (await aiRunsToday() >= cap) {
+      const why = `The daily AI limit (${cap}) is reached before BudgetPilot could draft options. Continue tomorrow or raise the limit.`;
+      await setStatus(st, requestId, "held", why);
+      return done(st, requestId, "held", [why], extra);
+    }
+    const p = t5Prompt(registration, comparison, lim, String(settings.budget_rules ?? ""));
+    let checked: Draft | null = null;
+    const r = await attempt(st, requestId, "T5", p.system, p.user, T5_SCHEMA, null, (data) => {
+      const c = checkOptions(data, registration, lim);
+      checked = c.draft;
+      return c.problems.length ? `The drafted options didn't pass the check: ${c.problems.slice(0, 6).join("; ")}.` : null;
+    });
+    if ("stop" in r) return r.stop;
+    draft = checked as unknown as Draft;
+    await saveRun(st, requestId, { task: "T5", attempt: t5Prior.attempts + 1, status: "completed", output: draft, model: st.model, input_tokens: r.usage.input_tokens, output_tokens: r.usage.output_tokens, ms: r.ms });
+  }
+  extra.draft = draft;
+  if (draft.needs_signoff) {
+    const o = draft.options.find((x) => x.over_limit)!;
+    const why = `Option ${o.id} (${o.name}) is over the spending limit by ${fmtUsd(o.shortfall_cents)}. Only the treasurer's sign-off can release it.`;
+    await setStatus(st, requestId, "needs_signoff", why);
+    return done(st, requestId, "needs_signoff", [why], extra);
+  }
+  await setStatus(st, requestId, "options_ready", null);
+  return done(st, requestId, "options_ready", [`${draft.options.length} budget options are ready for review.`], extra);
+}
+const fmtUsd = (c: number) => `$${(c / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 // Questions for the current input version that have no answer yet.
 async function openQuestions(st: RunState, requestId: string | null) {
@@ -428,7 +485,7 @@ Deno.serve(async (req) => {
       if (row.status === "held" && String(row.hold_reason ?? "").startsWith("Details unavailable")) {
         return reply({ ok: false, status: "refused", request_id: id, reasons: ["You marked these details unavailable. Start a new request when you have them."], dry_run: false, ms: ms(), usage: null }, 400);
       }
-      if (row.status === "ready_for_comparison" || (row.status === "needs_details" && (await openQuestions(st, id)).length)) {
+      if (row.status === "options_ready" || row.status === "needs_signoff" || (row.status === "needs_details" && (await openQuestions(st, id)).length)) {
         return reply({ ok: true, status: row.status, request_id: id, reasons: ["This request has already been checked."], checked: [], dry_run: false, ms: ms(), usage: null });
       }
       return await runWorkflow(st, id, formFromRow(row, await answersSoFar(id)), row.photo_path);
@@ -459,8 +516,8 @@ Deno.serve(async (req) => {
         }
       }
       if (unavailable) {
-        const missing = open.filter((q) => !answers.find((a) => a.question_id === q.id)?.text).map((q) => `Q${q.question_no} ${q.finding}`);
-        const why = `Details unavailable${missing.length ? ` for: ${missing.join("; ")}` : ""}. Held until you can add them in a new request.`;
+        const missing = open.filter((q) => !answers.find((a) => a.question_id === q.id)?.text).map((q) => `Q${q.question_no}`);
+        const why = `Details unavailable${missing.length ? ` (${missing.join(", ")})` : ""}. Held until you can add them in a new request.`;
         await setStatus(st, id, "held", why);
         return done(st, id, "held", [why]);
       }

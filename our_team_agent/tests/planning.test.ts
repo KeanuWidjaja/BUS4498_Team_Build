@@ -165,3 +165,14 @@ test("T1: a conflict that doesn't point to two typed places is dropped", () => {
   assert.equal(reg.conflicts.length, 1);
   assert.equal(reg.checks.length, 2);
 });
+
+test("an event's single amount is given to one need only (no double counting)", () => {
+  const { form } = readForm({ title: "T", request_text: "r", events: [{ name: "Movie Night", date: "5/7/2027", needs: "popcorn, projector rental", amount: "$120" }], priorities: "p", stated_funds_text: "" });
+  const ai = { events: [{ name: "Movie Night", source: "request form: event 1 name", date_text: "5/7/2027", date_iso: null, date_source: "request form: event 1 date",
+    needs: [{ item: "popcorn", amount_text: "$120", category: "Food", source: "request form: event 1 amount" }, { item: "projector rental", amount_text: "$120", category: "Venue & Equipment", source: "request form: event 1 needs" }] }],
+    priorities: [], restrictions: [], not_provided: [], conflicts: [] };
+  const conf = { id: 1, sheet_read_id: 1, wallet_cents: 0, venmo_cents: 100, total_cents: 100, confirmed_at: "2026-12-04T00:00:00Z" };
+  const reg = checkRegistration(ai, form, false, ["Food", "Venue & Equipment"], checkFunds("", conf, null), null);
+  assert.deepEqual(reg.events[0].needs.map((n) => n.amount_cents), [12000, null]);
+  assert.match(reg.checks.join(), /already given to another need/);
+});

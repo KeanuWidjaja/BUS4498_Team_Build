@@ -234,6 +234,7 @@ export function checkRegistration(ai: any, form: PlanningForm, hasPhoto: boolean
     const eventNo = /event (\d+) name$/.exec(String(e.source))?.[1];
     const eventAmount = eventNo ? sources[`request form: event ${eventNo} amount`] ?? "" : "";
     const needs: RegisteredNeed[] = [];
+    let eventAmountUsed = false; // an event's amount field can be given to only one need
     for (const n of Array.isArray(e?.needs) ? e.needs.slice(0, 40) : []) {
       const item = text(n?.item, 200);
       if (!item || !isSource(n?.source)) continue;
@@ -248,6 +249,11 @@ export function checkRegistration(ai: any, form: PlanningForm, hasPhoto: boolean
         } else if (!nFromPhoto && !appearsIn(amountText, sourceText(n.source)) && !appearsIn(amountText, eventAmount)) {
           checks.push(`Left out ${fmtCents(cents)} for ${item}: that amount isn't in what you typed.`);
           amountText = null; cents = null;
+        } else if (!nFromPhoto && eventNo && (n.source === `request form: event ${eventNo} amount` || !appearsIn(amountText, sourceText(n.source)))) {
+          if (eventAmountUsed) {
+            checks.push(`Left out ${fmtCents(cents)} for ${item}: the event's amount was already given to another need.`);
+            amountText = null; cents = null;
+          } else eventAmountUsed = true;
         }
       }
       const category = typeof n?.category === "string" && cats.has(n.category) ? n.category : null;
@@ -375,7 +381,7 @@ export function assess(reg: Registration, fundsHold: string | null, aiUnclear: a
   return {
     criteria, unclear, sufficient,
     next: sufficient ? "T4" : "T3",
-    next_label: sufficient ? "Ready for the spending comparison (Group 5)." : "Needs details from you (questions arrive in Group 4).",
+    next_label: sufficient ? "Complete: BudgetPilot compares past spending and drafts options next." : "Needs details from you: see the questions.",
   };
 }
 
@@ -390,7 +396,15 @@ export function findingsFrom(reg: Registration, a: Assessment): Finding[] {
   for (const e of reg.events) if (!e.date_text) out.push({ kind: "missing", detail: `No date for ${e.name}.`, related_input: e.source, required: true });
   if (!reg.priorities.length) out.push({ kind: "missing", detail: "No priorities were given.", related_input: "request form: priorities", required: true });
   for (const c of reg.conflicts) out.push({ kind: "conflict", detail: c.what, related_input: c.sources.join("; "), required: true });
-  for (const u of a.unclear) out.push({ kind: "unclear", detail: u.detail, related_input: u.related_input, required: u.required });
+  // T2's items: drop ones that repeat a gap code already found (a missing date or priorities),
+  // and ask at most 3 nice-to-have questions per round.
+  const missingDate = reg.events.some((e) => !e.date_text), noPriorities = !reg.priorities.length;
+  let optional = 0;
+  for (const u of a.unclear) {
+    if ((missingDate && /\bdate\b|\bwhen\b/i.test(u.detail)) || (noPriorities && /priorit/i.test(u.detail))) continue;
+    if (!u.required && ++optional > 3) continue;
+    out.push({ kind: "unclear", detail: u.detail, related_input: u.related_input, required: u.required });
+  }
   return out.slice(0, 10).map((f, i) => ({ id: `F${i + 1}`, ...f }));
 }
 

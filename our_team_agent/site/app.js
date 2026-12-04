@@ -880,6 +880,7 @@
     received: ["Received", "muted"], registered: ["Registered", "muted"],
     needs_details: ["Needs details", "warn"], ready_for_comparison: ["Ready for comparison", "good"],
     held: ["Held", "warn"], failed: ["Didn't finish", "bad"],
+    options_ready: ["Options ready", "good"], needs_signoff: ["Needs your sign-off", "warn"],
   };
   function statusPill(s) { const [t, c] = STATUS_LABEL[s] || [s, "muted"]; return h("span", { class: `pill ${c}` }, t); }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -954,7 +955,7 @@
       state.draft = emptyDraft();
       await loadPlans();
       location.hash = `#/plan/${ans.request_id}`;
-      toast(ans.status === "ready_for_comparison" ? "Request registered and complete. 🎉" : ans.status === "needs_details" ? "Request registered. BudgetPilot has a few questions for you." : ans.reasons[0]);
+      toast(ans.status === "options_ready" ? "Budget options are ready. 🎉" : ans.status === "needs_signoff" ? "Options ready; one needs your sign-off." : ans.status === "ready_for_comparison" ? "Request registered and complete. 🎉" : ans.status === "needs_details" ? "Request registered. BudgetPilot has a few questions for you." : ans.reasons[0]);
       if (ans.status === "ready_for_comparison") confetti();
     } catch (e) {
       out.replaceChildren(h("div", { class: "banner bad" }, h("strong", {}, "Not sent. "), friendlyError(e), " What you typed is still here."));
@@ -1059,7 +1060,7 @@
       h("div", { class: "table-wrap" }, h("table", {},
         h("thead", {}, h("tr", {}, h("th", {}, "Step"), h("th", { title: "Input version: 1 is what you typed; each round of answers adds one" }, "Version"), h("th", {}, "Try"), h("th", {}, "Result"), h("th", {}, "Model"), h("th", { class: "num" }, "Tokens in / out"), h("th", { class: "num" }, "Seconds"))),
         h("tbody", {}, runs.map((r) => h("tr", {},
-          h("td", { class: "strong" }, r.task === "T1" ? "T1 Register" : r.task === "T2" ? "T2 Completeness" : r.task === "T3" ? "T3 Questions" : r.task),
+          h("td", { class: "strong" }, ({ T1: "T1 Register", T2: "T2 Completeness", T3: "T3 Questions", T4: "T4 Compare (code)", T5: "T5 Options" })[r.task] || r.task),
           h("td", {}, String(r.input_version ?? 1)),
           h("td", {}, String(r.attempt)),
           h("td", {}, r.status, r.error ? h("div", { class: "why" }, r.error) : null),
@@ -1149,6 +1150,41 @@
           }))))) : null);
   }
 
+  // ----- Group 5: past vs planned, and budget options -----
+  function comparisonCard(c) {
+    return h("section", { class: "card", style: "--i:5" },
+      h("h2", {}, "📊 Past vs. planned"),
+      h("p", { class: "sub" }, "Matched by event name against the Money Mastersheet", c.source ? ` (${c.source})` : "", ". Worked out by code; nothing here is estimated."),
+      h("div", { class: "table-wrap" }, h("table", {},
+        h("thead", {}, h("tr", {}, h("th", {}, "Event"), h("th", { class: "num" }, "You typed"), h("th", {}, "Similar past events"), h("th", {}, "Note"))),
+        h("tbody", {}, c.rows.map((r) => h("tr", {},
+          h("td", { class: "strong" }, r.event),
+          h("td", { class: "num" }, r.planned_cents === null ? h("span", { class: "muted" }, "—") : fmtMoney(r.planned_cents)),
+          h("td", {}, r.past.length ? r.past.map((p) => h("div", {}, p.event, " ", h("span", { class: "muted" }, `planned ${fmtMoney(p.planned_cents)} · spent ${fmtMoney(p.actual_cents)}`))) : h("span", { class: "muted" }, "none")),
+          h("td", {}, r.note)))))));
+  }
+
+  const BASIS_LABEL = { supplied: "your amount", past_spending: "past spending", estimate: "estimate", rule: "rule", adjusted: "adjusted" };
+  function optionsCard(d) {
+    const L = d.limits;
+    return h("section", { class: "card", style: "--i:6" },
+      h("h2", {}, "🧭 Budget options"),
+      h("p", { class: "sub" }, `Funds ${fmtMoney(L.funds_cents)} · reserve ${L.reserve_percent}% · spending limit ${fmtMoney(L.limit_cents)}. Totals are worked out by code. BudgetPilot doesn't pick one; you decide.`),
+      h("div", { class: "options" }, d.options.map((o) => h("article", { class: "option" + (o.over_limit ? " over" : "") },
+        h("div", { class: "opt-head" }, h("span", { class: "q-no" }, o.id), h("strong", {}, o.name)),
+        o.over_limit ? h("div", { class: "banner" }, h("strong", {}, "⚠ Over the limit by ", fmtMoney(o.shortfall_cents), ". "), o.over_funds ? "It's also more than your funds. " : "", "Needs your sign-off.") : null,
+        o.summary ? h("p", { class: "why" }, o.summary) : null,
+        h("table", { class: "alloc" }, h("tbody", {}, o.allocations.map((a) => h("tr", {},
+          h("td", {}, h("div", { class: "strong" }, a.event), h("div", { class: "why" }, a.category, a.note ? ` · ${a.note}` : "")),
+          h("td", { class: "num" }, fmtMoney(a.amount_cents), h("div", {}, h("span", { class: "tag" + (a.is_estimate ? " est" : "") }, BASIS_LABEL[a.basis] || a.basis))))))),
+        h("div", { class: "opt-total" }, h("span", {}, "Total"), h("strong", {}, fmtMoney(o.total_cents))),
+        o.over_limit ? null : h("div", { class: "opt-total muted" }, h("span", {}, "Left within the limit"), h("span", {}, fmtMoney(o.unallocated_cents))),
+        h("h3", { class: "form-sub" }, "Gains"), h("ul", { class: "plain" }, o.gains.map((g) => h("li", {}, "✓ ", g))),
+        h("h3", { class: "form-sub" }, "Left underfunded"), h("ul", { class: "plain" }, o.underfunded.map((u) => h("li", {}, h("strong", {}, u.item), u.note ? h("div", { class: "why" }, u.note) : null))),
+        h("details", {}, h("summary", {}, "Assumptions"), h("ul", { class: "plain" }, o.assumptions.map((a) => h("li", {}, a.text, " ", h("span", { class: "tag" + (a.is_estimate ? " est" : "") }, BASIS_LABEL[a.basis] || a.basis)))))))),
+      d.notes_for_reviewer && d.notes_for_reviewer.length ? h("div", {}, h("h3", { class: "form-sub" }, "Notes for the reviewer"), h("ul", { class: "plain" }, d.notes_for_reviewer.map((n) => h("li", {}, n)))) : null);
+  }
+
   function planDetailView() {
     const id = decodeURIComponent(location.hash.replace(/^#\/plan\//, ""));
     const pd = state.planDetail;
@@ -1162,9 +1198,11 @@
     const latest = (task) => runs.filter((r) => r.task === task && r.status === "completed").sort((a, b) => (a.input_version ?? 1) - (b.input_version ?? 1) || a.id - b.id).pop();
     const t1 = latest("T1");
     const t2 = latest("T2");
+    const t4 = latest("T4");
+    const t5 = latest("T5");
     const unavailableHold = row.status === "held" && String(row.hold_reason || "").startsWith("Details unavailable");
     const hasOpen = questions.some((q) => q.input_version === row.input_version && !answers.some((a) => a.question_id === q.id));
-    const canContinue = (["received", "registered", "held", "failed"].includes(row.status) && !unavailableHold) || (row.status === "needs_details" && !hasOpen);
+    const canContinue = (["received", "registered", "held", "failed", "ready_for_comparison"].includes(row.status) && !unavailableHold) || (row.status === "needs_details" && !hasOpen);
     const out = h("div", { "aria-live": "polite" });
     const contBtn = canContinue ? h("button", { class: "btn small", type: "button", onclick: async () => {
       contBtn.disabled = true;
@@ -1179,13 +1217,13 @@
         await openPlanDetail(row.id);
         toast((ans && ans.reasons && ans.reasons[0]) || "Done.");
       } catch (e) { toast(friendlyError(e)); contBtn.disabled = false; }
-    } }, row.status === "failed" ? "Try again" : "Continue") : null;
+    } }, row.status === "failed" ? "Try again" : row.status === "ready_for_comparison" ? "Get budget options" : "Continue") : null;
     const ev = Array.isArray(row.events) ? row.events : [];
     return shell(
       h("section", { class: "card", style: "--i:1" },
         h("div", { class: "reg-head" }, h("h2", { style: "margin:0" }, row.title), statusPill(row.status), h("span", { class: "spacer" }), contBtn),
         h("p", { class: "sub" }, "Sent ", fmtWhen(row.created_at)),
-        row.hold_reason ? h("div", { class: row.status === "failed" ? "banner bad" : "banner" }, h("strong", {}, row.status === "failed" ? "Didn't finish. " : "Held. "), row.hold_reason) : null,
+        row.hold_reason ? h("div", { class: row.status === "failed" ? "banner bad" : "banner" }, h("strong", {}, row.status === "failed" ? "Didn't finish. " : row.status === "needs_signoff" ? "Needs your sign-off. " : "Held. "), row.hold_reason) : null,
         row.status === "received" && !row.hold_reason ? h("div", { class: "banner" }, h("strong", {}, "Waiting. "), "Saved but not checked yet (BudgetPilot was paused or the AI wasn't set up). Click Continue when it's ready.") : null,
         out),
       h("section", { class: "card", style: "--i:2" },
@@ -1200,6 +1238,8 @@
       questionsCard(row, questions, answers),
       t1 ? registrationCard(t1.output) : null,
       t2 ? assessmentCard(t2.output, (row.input_version ?? 1) > 1) : null,
+      t5 ? optionsCard(t5.output) : null,
+      t4 ? comparisonCard(t4.output) : null,
       runsCard(runs));
   }
 
