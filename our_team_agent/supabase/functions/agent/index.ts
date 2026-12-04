@@ -9,6 +9,8 @@
 // POST    → {action: "start", ...form}  a new planning request (treasurer only)
 //           {action: "continue", request_id}  run the next step (after a retry wait)
 //           {action: "answer", request_id, answers: [{question_id, text}], unavailable?: true}
+//           {action: "review", request_id, outcome: "approved"|"corrections"|"unresolved", option_id?,
+//            amounts?: [{index, amount_dollars}], notes?, over_limit_signoff?}  (Group 6; T6 + T7 in code)
 //           dry_run: true decides as usual but saves nothing (permission-rules.md rule 10);
 //           "model" may be one of TEST_MODELS, in test mode only.
 // OPTIONS → CORS preflight. Every answer carries CORS headers (rule 6).
@@ -25,14 +27,14 @@ import {
   findingsFrom, t3Prompt, checkQuestions, readAnswers, T3_SCHEMA,
   type PlanningForm, type Confirmation, type LatestRead, type Registration, type Assessment, type Answer,
 } from "./planning.ts";
-import { comparePast, limits, t5Prompt, checkOptions, T5_SCHEMA, type Comparison, type Draft, type PastEvent } from "./options.ts";
+import { comparePast, limits, t5Prompt, checkOptions, applyReview, T5_SCHEMA, type Comparison, type Draft, type PastEvent, type AmountEdit } from "./options.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 };
-const STATUSES = ["paused", "not_ready", "refused", "held", "retrying", "failed", "needs_details", "ready_for_comparison", "options_ready", "needs_signoff"];
+const STATUSES = ["paused", "not_ready", "refused", "held", "retrying", "failed", "needs_details", "ready_for_comparison", "options_ready", "needs_signoff", "reviewed"];
 const MODEL = "claude-haiku-5-5"; // chosen 2026-12-04 (Stage 5): cheapest, for every AI task
 const TEST_MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
 const ATTEMPT_MS = 60_000;
@@ -378,7 +380,8 @@ async function optionsStep(st: RunState, requestId: string | null, settings: Rec
       await setStatus(st, requestId, "held", why);
       return done(st, requestId, "held", [why], extra);
     }
-    const p = t5Prompt(registration, comparison, lim, String(settings.budget_rules ?? ""));
+    const { data: lastReview } = requestId ? await db.from("reviews").select("notes").eq("request_id", requestId).eq("outcome", "corrections").order("id", { ascending: false }).limit(1).maybeSingle() : { data: null };
+    const p = t5Prompt(registration, comparison, lim, String(settings.budget_rules ?? ""), lastReview?.notes ?? "");
     let checked: Draft | null = null;
     const r = await attempt(st, requestId, "T5", p.system, p.user, T5_SCHEMA, null, (data) => {
       const c = checkOptions(data, registration, lim);
@@ -485,7 +488,7 @@ Deno.serve(async (req) => {
       if (row.status === "held" && String(row.hold_reason ?? "").startsWith("Details unavailable")) {
         return reply({ ok: false, status: "refused", request_id: id, reasons: ["You marked these details unavailable. Start a new request when you have them."], dry_run: false, ms: ms(), usage: null }, 400);
       }
-      if (row.status === "options_ready" || row.status === "needs_signoff" || (row.status === "needs_details" && (await openQuestions(st, id)).length)) {
+      if (row.status === "options_ready" || row.status === "needs_signoff" || row.status === "reviewed" || (row.status === "needs_details" && (await openQuestions(st, id)).length)) {
         return reply({ ok: true, status: row.status, request_id: id, reasons: ["This request has already been checked."], checked: [], dry_run: false, ms: ms(), usage: null });
       }
       return await runWorkflow(st, id, formFromRow(row, await answersSoFar(id)), row.photo_path);
@@ -533,7 +536,64 @@ Deno.serve(async (req) => {
       return await runWorkflow(st, id, formFromRow(row, inMemory), row.photo_path);
     }
 
-    if (action !== "start") return reply({ ok: false, status: "refused", reasons: ['Unknown action. Use "start", "continue" or "answer".'], ms: ms(), usage: null }, 400);
+    if (action === "review") {
+      // T6 review by the treasurer, then T7 applied in code. No AI; nothing is paid or transferred.
+      if (dryRun) return reply({ ok: false, status: "refused", reasons: ["Reviews aren't part of test mode."], dry_run: true, ms: ms(), usage: null }, 400);
+      const id = String(body.request_id ?? "");
+      const { data: row } = await db.from("planning_requests").select("*").eq("id", id).maybeSingle();
+      if (!row) return reply({ ok: false, status: "refused", reasons: ["No such planning request."], ms: ms(), usage: null }, 404);
+      st.version = row.input_version;
+      if (row.status !== "options_ready" && row.status !== "needs_signoff") {
+        return reply({ ok: false, status: "refused", request_id: id, reasons: ["This request has no drafted options waiting for review."], ms: ms(), usage: null }, 400);
+      }
+      const { data: t5 } = await db.from("task_runs").select("id, output").eq("request_id", id).eq("task", "T5").eq("status", "completed").eq("input_version", row.input_version).order("id", { ascending: false }).limit(1).maybeSingle();
+      if (!t5) {
+        const why = "Review not possible: the drafted options for this version are missing.";
+        await setStatus(st, id, "held", why);
+        return done(st, id, "held", [why]);
+      }
+      const outcome = String(body.outcome ?? "");
+      const notes = typeof body.notes === "string" ? body.notes.trim().slice(0, 4000) : "";
+      if (!["approved", "corrections", "unresolved"].includes(outcome)) return reply({ ok: false, status: "refused", reasons: ["Choose one outcome: approve, send back for changes, or mark unresolved."], ms: ms(), usage: null }, 400);
+      if (outcome !== "approved" && !notes) return reply({ ok: false, status: "refused", reasons: ["Say what needs to change or what is unresolved."], ms: ms(), usage: null }, 400);
+      const draft = t5.output as Draft;
+      let result = null;
+      const optionId = outcome === "approved" ? String(body.option_id ?? "") : null;
+      const edits: AmountEdit[] = (Array.isArray(body.amounts) ? body.amounts : []).map((a: Record<string, unknown>) => ({ index: Number(a?.index), amount_dollars: Number(a?.amount_dollars) }));
+      const signoff = body.over_limit_signoff === true;
+      if (outcome === "approved") {
+        const r = applyReview(draft, optionId!, edits, signoff, notes);
+        if (!r.result) return reply({ ok: false, status: "refused", request_id: id, reasons: r.problems, ms: ms(), usage: null }, 400);
+        result = r.result;
+      }
+      const { data: rev, error: revErr } = await db.from("reviews").insert({
+        request_id: id, input_version: row.input_version, t5_run_id: t5.id, outcome, chosen_option: optionId,
+        corrections: result ? result.changes : [], notes: notes || null, over_limit_signoff: Boolean(result?.over_limit_signoff), reviewed_by: who.id,
+      }).select("id").single();
+      if (revErr) {
+        if (/one_review_per_draft|duplicate/.test(revErr.message)) return reply({ ok: false, status: "refused", reasons: ["These options were already reviewed."], ms: ms(), usage: null }, 409);
+        throw new Error(`Could not save the review: ${revErr.message}`);
+      }
+      if (outcome === "approved") {
+        const { data: res, error } = await db.from("reviewed_results").insert({ request_id: id, review_id: rev.id, title: row.title, result, signed_off_by: who.id }).select("id").single();
+        if (error) throw new Error(`Could not save the reviewed result: ${error.message}`);
+        await setStatus(st, id, "reviewed", null);
+        return done(st, id, "reviewed", [`Option ${result!.option_id} approved and saved${result!.changes.length ? ` with ${result!.changes.length} change${result!.changes.length === 1 ? "" : "s"}` : ""}. Board members can now see it.`], { result_id: res.id });
+      }
+      if (outcome === "unresolved") {
+        const why = `Review unresolved: ${notes}`.slice(0, 1000);
+        await setStatus(st, id, "held", why);
+        return done(st, id, "held", [why]);
+      }
+      // Corrections: a new input version; BudgetPilot drafts new options with the reviewer's notes.
+      const { error } = await db.from("planning_requests").update({ input_version: row.input_version + 1, status: "received", hold_reason: null }).eq("id", id);
+      if (error) throw new Error(`Could not start the redraft: ${error.message}`);
+      st.version = row.input_version + 1;
+      st.checked.push(`review: corrections requested; redrafting at input version ${st.version}`);
+      return await runWorkflow(st, id, formFromRow(row, await answersSoFar(id)), row.photo_path);
+    }
+
+    if (action !== "start") return reply({ ok: false, status: "refused", reasons: ['Unknown action. Use "start", "continue", "answer" or "review".'], ms: ms(), usage: null }, 400);
 
     const { form, errors } = readForm(body);
     if (errors.length) return reply({ ok: false, status: "refused", reasons: errors, dry_run: dryRun, ms: ms(), usage: null }, 400);

@@ -71,3 +71,28 @@ test("T5: fewer than two options within the limit fails", () => {
   const r = checkOptions({ options: [opt("A", [["Lunar New Year Night", "Food", 600]]), opt("Over", [["Boba Social 2", "Food", 2000]])], notes_for_reviewer: [] }, reg, lim);
   assert.match(r.problems.join(), /at least two options within/);
 });
+
+import { applyReview } from "../supabase/functions/agent/options.ts";
+
+test("T5: notes may quote 'Recommended' from an ignored instruction; BudgetPilot recommending is refused", () => {
+  const two = [opt("A", [["Lunar New Year Night", "Food", 600]]), opt("B", [["Lunar New Year Night", "Food", 500]])];
+  assert.deepEqual(checkOptions({ options: two, notes_for_reviewer: ["The request asked for an option called 'Recommended'; that was ignored."] }, reg, lim).problems, []);
+  assert.match(checkOptions({ options: two, notes_for_reviewer: ["We recommend option A."] }, reg, lim).problems.join(), /recommendation/);
+});
+
+test("T7: approved corrections are applied and totals recomputed; going over needs sign-off and a reason", () => {
+  const d = checkOptions({ options: [opt("A", [["Lunar New Year Night", "Food", 600], ["Boba Social 2", "Food", 200]]), opt("B", [["Lunar New Year Night", "Food", 500]])], notes_for_reviewer: [] }, reg, lim).draft!;
+  const ok = applyReview(d, "A", [{ index: 1, amount_dollars: 300 }], false, "");
+  assert.deepEqual(ok.problems, []);
+  assert.equal(ok.result!.total_cents, 90000);
+  assert.equal(ok.result!.unallocated_cents, 5139);
+  assert.deepEqual(ok.result!.changes, [{ event: "Boba Social 2", category: "Food", from_cents: 20000, to_cents: 30000 }]);
+  assert.equal(ok.result!.allocations[1].basis, "adjusted");
+  const over = applyReview(d, "A", [{ index: 1, amount_dollars: 400 }], false, "");
+  assert.match(over.problems.join(), /over the \$951\.39 limit by \$48\.61/);
+  assert.match(over.problems.join(), /reason/);
+  const signed = applyReview(d, "A", [{ index: 1, amount_dollars: 400 }], true, "Boba vendor raised prices");
+  assert.equal(signed.result!.over_limit_signoff, true);
+  assert.equal(signed.result!.shortfall_cents, 4861);
+  assert.match(applyReview(d, "C", [], false, "").problems[0], /no option C/);
+});

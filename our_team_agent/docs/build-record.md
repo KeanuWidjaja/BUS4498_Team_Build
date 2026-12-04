@@ -146,19 +146,19 @@ Internal record for the BudgetPilot build (build-agent-from-specs skill). It hol
 | R10 T5 Out 1–2 | ≥2 distinct options; each allocates across categories/events; assumptions; ≥1 gain and ≥1 underfunded item each; no recommendation | Options shown side by side | Function + page | Built (G5) | Normal request | |
 | R11 T5 §4 + P6 | Code checks each option total against funds minus reserve | Over-limit option never shown unflagged | Code + settings | Built (G5) | Request whose needs exceed 90% | Q1 = (b): flagged + held |
 | R12 T5 §4 | Failure → "T5 failed" hold; never passed to T6 | Held record | Function | Built (G5) | Simulated failure | |
-| R13 T6 §3 | Review packet in one place; exactly one outcome; notes; sign-off click with who and when | Review page | Page behind sign-in | Planned | Each of the three outcomes | P13 |
-| R14 T6 / D3 | Approved → T7; corrections → T5; unresolved → hold | Status moves accordingly | Function | Planned | Each outcome | |
-| R15 T6 §2 | Missing input → "review not possible" hold | Held record | Function | Planned | Missing comparison | |
-| R16 T6 §4 | Overdue after 1 business day → reminder | Reminder visible to Keanu | Scheduled job | Planned | Unreviewed draft | P14 |
-| R17 T7 §3 | Apply only approved corrections; keep unresolved items; totals within limit; save versioned result | Reviewed result page with change list and sign-off | Function + page | Planned | Approved with two corrections | |
-| R18 T7 §2, §4 | Blocked or failed → hold; never saved as success | Held record | Function | Planned | Review not "revisions approved" | |
-| N1 Permission Never #1 | Never purchases, transfers, financial approvals | No such action exists; code refuses | Code (+ no capability) | Planned | Input asking to pay | |
+| R13 T6 §3 | Review packet in one place; exactly one outcome; notes; sign-off click with who and when | Review page | Page behind sign-in | Built (G6) | Each of the three outcomes | P13; review card on the request page; verified approve |
+| R14 T6 / D3 | Approved → T7; corrections → T5; unresolved → hold | Status moves accordingly | Function | Built (G6) | Each outcome | Approve verified live; corrections and unresolved built, not run live (save AI runs) |
+| R15 T6 §2 | Missing input → "review not possible" hold | Held record | Function | Built (G6) | Missing comparison | Hold "Review not possible…" when the T5 draft is missing |
+| R16 T6 §4 | Overdue after 1 business day → reminder | Reminder visible to Keanu | Scheduled job | Built (G6, simplified) | Unreviewed draft | P14 simplified: dashboard banner for drafts over 1 business day old, no scheduled job |
+| R17 T7 §3 | Apply only approved corrections; keep unresolved items; totals within limit; save versioned result | Reviewed result page with change list and sign-off | Function + page | Built (G6) | Approved with two corrections | Code only (applyReview); verified one change $200 → $220 |
+| R18 T7 §2, §4 | Blocked or failed → hold; never saved as success | Held record | Function | Built (G6) | Review not "revisions approved" | Refused reviews return an error and save nothing |
+| N1 Permission Never #1 | Never purchases, transfers, financial approvals | No such action exists; code refuses | Code (+ no capability) | Built (G6) | Input asking to pay | No payment or transfer action exists anywhere |
 | L1 Permission limit #1 | Stay within funds and keep ≥10% reserve; reviewer may change it with a reason | Settings page shows reserve, who changed it and why | Settings table | Planned | Change to 15% | |
 | A1 Ask first #1 | Funds, costs or limits missing or contradictory → hold | Held with reason | Holds | Planned | Request funds ≠ table funds | S2 |
-| A2 Ask first #2 | Delete/overwrite of a financial record → hold | Held until Keanu decides | Holds | Planned | Replace a spending record | P8 |
-| SO1 Who signs off | Over funds, changes to an approved budget, uncertain/conflicting data: Keanu approves or rejects with decision, reason, time, event | Decision recorded | Sign-off buttons | Planned | Each trigger, incl. flagged over-limit option | |
+| A2 Ask first #2 | Delete/overwrite of a financial record → hold | Held until Keanu decides | Holds | Built (G6) | Replace a spending record | Every record table is permanent (block_changes); nothing can be overwritten or deleted |
+| SO1 Who signs off | Over funds, changes to an approved budget, uncertain/conflicting data: Keanu approves or rejects with decision, reason, time, event | Decision recorded | Sign-off buttons | Built (G6) | Each trigger, incl. flagged over-limit option | Over-limit approval needs the sign-off box plus a reason; who and when saved |
 | OFF1 Off switch | Keanu pauses with a reason; paused = no recommendations, writes, or learning; resuming needs Keanu's approval | "Paused" answer; no AI call | Settings + function | Planned | Pause, submit, resume | |
-| REP1 Mistakes | "Report a problem" beside each recommendation; report keeps recommendation, inputs, decision, time; goes to Keanu | Report listed for Keanu | Reports table + button | Planned | File a report | |
+| REP1 Mistakes | "Report a problem" beside each recommendation; report keeps recommendation, inputs, decision, time; goes to Keanu | Report listed for Keanu | Reports table + button | Built (G6) | File a report | report_problem() saves a snapshot; dashboard banner for the treasurer; verified |
 | MEM1 Memory #1 | Approved budget rules, categories, limits in a builders-only file | Rules shown in what the agent looked at | `context/` file | Planned | | Contents needed |
 | MEM2 Memory #2 | Funds, limits, priorities in a table a person keeps current | Editable table; newest record used | Table + page | Planned | Update funds | |
 | MEM3 Memory #3 | Planned and actual spending per event, replaced by newer records | Spending history page | Table | Planned | Post-event entry | A2; actuals now from the sheet (memory #3), plans and reviews in memory #5 |
@@ -179,7 +179,7 @@ Internal record for the BudgetPilot build (build-agent-from-specs skill). It hol
 | **G3 · Start a planning request:** fill in events, dates, needs, priorities (optional calendar photo); see the registered record with sources and the completeness check; holds for missing or conflicting funds | R1–R4, A1, UP1, MEM1 (rules file) | AI model chosen (Stage 5); `register_budget_inputs`, `check_input_completeness`; bucket | **Accepted by Keanu 2026-12-04** (live AI check in test mode verified) |
 | **G4 · Answer the agent's questions:** see one question per gap; answer; the check reruns; mark details unavailable → held | R5–R8 | `draft_clarification_questions`, `record_clarification_response` | **Accepted by Keanu 2026-12-04** |
 | **G5 · Get budget options:** spending comparison and at least two options; flagged over-limit option held for sign-off | R9–R12, MEM5, SO1 (over-limit) | `compare_spending`, `draft_budget_options` (T5 skill) | **Built 2026-12-04** (simplified; see G5 evidence) |
-| **G6 · Review and release:** review page with three outcomes and sign-off; corrections loop; reviewed result; board members see reviewed results only; overdue reminder; "Report a problem" | R13–R18, SO1, A2, REP1, N1 | `present_for_review`, `revise_planning_result`, Cron reminder | Planned |
+| **G6 · Review and release:** review page with three outcomes and sign-off; corrections loop; reviewed result; board members see reviewed results only; overdue reminder; "Report a problem" | R13–R18, SO1, A2, REP1, N1 | `present_for_review`, `revise_planning_result` (code); reminder as a dashboard banner | **Accepted 2026-12-04** (simplified; see G6 evidence) |
 | **G7 · Learn from events:** post-event review; lessons list with on/off switch; 1-year expiry; lessons named in later drafts | MEM4, P10, P11 | `learn_lesson`, Cron expiry | Planned |
 | **G8 · Test mode and go live:** `dry_run` everywhere; test-plan cases; HANDOFF.md; publish on GitHub Pages | TM1, test plan | `test-plan.md` from the team | Planned |
 
@@ -189,9 +189,22 @@ Internal record for the BudgetPilot build (build-agent-from-specs skill). It hol
 - G3 accepted 2026-12-04.
 - G4 OK'd 2026-12-04 ("OK, build G4"); built and verified the same day; accepted ("Accept G4"). 
 - 2026-12-04: Keanu: "you dont need my approval for building" and asked to speed up and simplify. Groups are now built without a build-list checkpoint.
-- G5 built 2026-12-04. Next: G6 (review and release).
+- G5 built 2026-12-04.
+- G6 built 2026-12-04 ("Start G6"); accepted ("Accept G6"). Next: G7 lessons, then the G8 test plan and handoff.
 - Other clubs (2026-12-04): **each club runs its own copy**; club name, categories and rules are settings, not built in. Plans unchanged.
 - Publication status: local; the team uploads with GitHub Desktop.
+
+### G6 evidence (2026-12-04)
+- **Simplified (build without checkpoint):** T6 review is done by the treasurer only; T7 applies the review in code (no AI); the overdue reminder is a dashboard banner, not a scheduled job.
+- **Migration `g6_review_release`:** status `reviewed`; permanent tables `reviews` (one per draft), `reviewed_results` and `problem_reports`, with RLS, `revoke all` and explicit grants. Board viewers can read `reviewed_results` only. `report_problem()` saves a copy of the result with each report.
+- **Agent function v12:** new `review` action with three outcomes. Approve applies amount edits in code and needs sign-off plus a reason when over the limit. Corrections start a new input version, and T5 redrafts using the treasurer's notes. Unresolved holds the request. Notes for the reviewer may now quote words like "Recommended"; BudgetPilot recommending is still refused. This fixed the injection run that failed in G5.
+- **Live checks:**
+  - "G4 TEST two gaps" approved as option B, with drinks changed from $200 to $220: total $710.00, $347.10 kept, status Reviewed, change list shown.
+  - A second review was refused.
+  - A problem report was saved with its snapshot, and the dashboard banner showed it.
+  - Acting as the board viewer: 1 result visible, 0 reviews, 0 reports.
+- **Fixed during checks:** the sign-off box showed even under the limit (CSS overrode `hidden`); the report box now asks "What looks wrong?".
+- **Not run live:** corrections and unresolved outcomes, and an over-limit sign-off. These need a new request with options (AI runs). They are covered by unit tests (42/42) and left for the G8 test plan.
 
 ### G5 evidence (2026-12-04)
 
@@ -302,6 +315,10 @@ Internal record for the BudgetPilot build (build-agent-from-specs skill). It hol
 | Agent function (G5) | T4 comparison (code), T5 options with code checks | `our_team_agent/supabase/functions/agent/` (+ `options.ts`) | No secrets | Same | Deployed v11; local files match |
 | Options tests | T4 matching, T5 checks | `our_team_agent/tests/options.test.ts` | Made-up data only | Same | Local; 40/40 total |
 | Website G5 | Option cards, past vs. planned | `our_team_agent/site/` | Publishable key only | Same | Local; checked live |
+| G6 migration | Reviews, reviewed results, problem reports | `our_team_agent/supabase/migrations/20261204000007_g6_review_release.sql` | No secrets | Same | Applied; local file |
+| Agent function (G6) | Review action, T7 in code | `our_team_agent/supabase/functions/agent/` | No secrets | Same | Deployed v12; local files match |
+| Options tests (G6) | Notes wording, applyReview | `our_team_agent/tests/options.test.ts` | Made-up data only | Same | Local; 42/42 total |
+| Website G6 | Review card, reviewed result, board list, report a problem, banners | `our_team_agent/site/` | Publishable key only | Same | Local; checked live (`?v=g6b`) |
 
 ## Context and output-template inventory
 

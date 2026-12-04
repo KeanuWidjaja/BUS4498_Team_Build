@@ -123,7 +123,7 @@
       },
       // ----- Group 3: planning requests -----
       async listRequests() {
-        const { data, error } = await sb.from("planning_requests").select("id, title, status, created_at").order("created_at", { ascending: false }).limit(50);
+        const { data, error } = await sb.from("planning_requests").select("id, title, status, created_at, updated_at").order("created_at", { ascending: false }).limit(50);
         if (error) throw error;
         return data;
       },
@@ -134,11 +134,30 @@
           sb.from("clarification_questions").select("*").eq("request_id", id).order("question_no"),
           sb.from("clarification_answers").select("*").eq("request_id", id),
         ]);
+        const [{ data: reviews }, { data: results }] = await Promise.all([
+          sb.from("reviews").select("*").eq("request_id", id).order("id"),
+          sb.from("reviewed_results").select("*").eq("request_id", id).order("id"),
+        ]);
         if (error) throw error;
         if (e2) throw e2;
         if (e3) throw e3;
         if (e4) throw e4;
-        return row ? { row, runs, questions, answers } : null;
+        return row ? { row, runs, questions, answers, reviews: reviews || [], results: results || [] } : null;
+      },
+      // ----- Group 6: reviewed results (board viewers see only these) and problem reports -----
+      async listResults() {
+        const { data, error } = await sb.from("reviewed_results").select("*").order("id", { ascending: false }).limit(50);
+        if (error) throw error;
+        return data;
+      },
+      async reportProblem(resultId, text) {
+        const { error } = await sb.rpc("report_problem", { p_result_id: resultId, p_text: text });
+        if (error) throw error;
+      },
+      async listReports() {
+        const { data, error } = await sb.from("problem_reports").select("*").order("id", { ascending: false }).limit(20);
+        if (error) throw error;
+        return data;
       },
       async uploadPhoto(file) {
         const s = (await sb.auth.getSession()).data.session;
@@ -210,6 +229,9 @@
       },
       // ----- Group 3 sample behaviour: no AI, a canned registration built from the form -----
       async listRequests() { return sampleRequests.map(({ row }) => row); },
+      async listResults() { return []; },
+      async reportProblem() { },
+      async listReports() { return []; },
       async getRequest(id) { return sampleRequests.find((r) => r.row.id === id) || null; },
       async uploadPhoto(file) { return `preview/${file.name}`; },
       async agentCall(body) {
@@ -442,9 +464,9 @@
   }
 
   // ---------- modal asking for a value and a reason ----------
-  function askReason({ title, text, confirm = "Save", danger = false, field = null }) {
+  function askReason({ title, text, confirm = "Save", danger = false, field = null, placeholder = "Why are you making this change?" }) {
     return new Promise((resolve) => {
-      const reason = h("textarea", { id: "reason", rows: "3", placeholder: "Why are you making this change?", required: true });
+      const reason = h("textarea", { id: "reason", rows: "3", placeholder, required: true });
       const valueInput = !field ? null
         : field.type === "textarea" ? h("textarea", { id: "value", rows: field.rows || "10", maxlength: field.maxlength }, String(field.value ?? ""))
         : h("input", { id: "value", type: field.type, value: field.value, min: field.min, max: field.max, step: field.step });
@@ -506,8 +528,9 @@
     if (!state.role) return;
     state.settings = await api.settings();
     if (state.role === "treasurer") {
-      [state.history, state.people, state.plans] = await Promise.all([api.history(), api.people(), api.listRequests(), loadMoney()]);
+      [state.history, state.people, state.plans, , state.reports] = await Promise.all([api.history(), api.people(), api.listRequests(), loadMoney(), api.listReports()]);
     }
+    state.results = await api.listResults();
     state.agent = await agentStatus();
   }
 
@@ -597,6 +620,9 @@
     const agentOk = state.agent && state.agent.ok;
     return h("div", { class: "shell" },
       topbar(), previewBanner(),
+
+      overdueReviews().length ? h("div", { class: "banner" }, h("strong", {}, "⏰ Waiting for your review: "), overdueReviews().map((p, i) => [i ? ", " : "", h("a", { href: `#/plan/${p.id}` }, p.title)]), " (more than one business day).") : null,
+      (state.reports || []).length ? h("div", { class: "banner" }, h("strong", {}, `⚑ ${state.reports.length} problem report${state.reports.length === 1 ? "" : "s"}: `), state.reports.slice(0, 3).map((r, i) => [i ? " · " : "", `“${r.report_text.slice(0, 80)}” (${fmtWhen(r.reported_at)})`])) : null,
       statusHero(true),
       h("div", { class: "grid" },
         fundsCard(1),
@@ -880,7 +906,7 @@
     received: ["Received", "muted"], registered: ["Registered", "muted"],
     needs_details: ["Needs details", "warn"], ready_for_comparison: ["Ready for comparison", "good"],
     held: ["Held", "warn"], failed: ["Didn't finish", "bad"],
-    options_ready: ["Options ready", "good"], needs_signoff: ["Needs your sign-off", "warn"],
+    options_ready: ["Options ready", "good"], needs_signoff: ["Needs your sign-off", "warn"], reviewed: ["Reviewed", "good"],
   };
   function statusPill(s) { const [t, c] = STATUS_LABEL[s] || [s, "muted"]; return h("span", { class: `pill ${c}` }, t); }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -1185,6 +1211,107 @@
       d.notes_for_reviewer && d.notes_for_reviewer.length ? h("div", {}, h("h3", { class: "form-sub" }, "Notes for the reviewer"), h("ul", { class: "plain" }, d.notes_for_reviewer.map((n) => h("li", {}, n)))) : null);
   }
 
+  // ----- Group 6: review and release -----
+  function resultCard(res, opts = {}) {
+    const r = res.result;
+    return h("section", { class: "card result", style: "--i:2" },
+      h("div", { class: "reg-head" }, h("h2", { style: "margin:0" }, opts.heading || "✅ Reviewed budget"), h("span", { class: "pill good" }, "Reviewed"), h("span", { class: "spacer" }), reportButton(res)),
+      h("p", { class: "sub" }, opts.showTitle ? [h("strong", {}, res.title), " · "] : null, `Option ${r.option_id}: ${r.option_name} · signed off ${fmtWhen(res.signed_off_at)}`),
+      r.over_limit ? h("div", { class: "banner" }, h("strong", {}, "Over the limit by ", fmtMoney(r.shortfall_cents), ", signed off by the treasurer.")) : null,
+      h("div", { class: "table-wrap" }, h("table", {},
+        h("thead", {}, h("tr", {}, h("th", {}, "Event"), h("th", {}, "Category"), h("th", { class: "num" }, "Amount"))),
+        h("tbody", {}, r.allocations.map((a) => h("tr", {}, h("td", { class: "strong" }, a.event), h("td", {}, a.category, a.note ? h("div", { class: "why" }, a.note) : null), h("td", { class: "num" }, fmtMoney(a.amount_cents))))))),
+      h("div", { class: "opt-total" }, h("span", {}, "Total"), h("strong", {}, fmtMoney(r.total_cents))),
+      h("div", { class: "opt-total muted" }, h("span", {}, `Kept in reserve (${r.limits.reserve_percent}%) and unspent`), h("span", {}, fmtMoney(r.limits.funds_cents - r.total_cents))),
+      r.changes.length ? h("div", {}, h("h3", { class: "form-sub" }, "Changes made at review"), h("ul", { class: "plain" }, r.changes.map((c) => h("li", {}, `${c.event} / ${c.category}: ${fmtMoney(c.from_cents)} → ${fmtMoney(c.to_cents)}`)))) : null,
+      r.left_underfunded.length ? h("div", {}, h("h3", { class: "form-sub" }, "Still underfunded"), h("ul", { class: "plain" }, r.left_underfunded.map((u) => h("li", {}, h("strong", {}, u.item), u.note ? h("div", { class: "why" }, u.note) : null)))) : null,
+      r.notes ? h("p", {}, h("strong", {}, "Treasurer's notes: "), r.notes) : null);
+  }
+
+  function reportButton(res) {
+    return h("button", { class: "btn ghost small", type: "button", onclick: async () => {
+      const ans = await askReason({ title: "Report a problem", text: "Say what looks wrong. The treasurer sees your report together with a copy of this result.", confirm: "Send report", placeholder: "What looks wrong?" });
+      if (!ans) return;
+      try { await api.reportProblem(res.id, ans.reason); toast("Report sent to the treasurer."); }
+      catch (e) { toast(friendlyError(e)); }
+    } }, "⚑ Report a problem");
+  }
+
+  function reviewCard(row, draft) {
+    const out = h("div", { "aria-live": "polite" });
+    const picked = { id: null };
+    const amountBoxes = {};
+    const notes = h("textarea", { id: "rv-notes", rows: "3", maxlength: "4000", placeholder: "Notes (needed to send back, mark unresolved, or go over the limit)" });
+    const signoff = h("input", { id: "rv-signoff", type: "checkbox" });
+    const signoffRow = h("label", { class: "check", for: "rv-signoff", hidden: true }, signoff, " I sign off on going over the spending limit (reason in the notes).");
+    const totalLine = h("div", { class: "opt-total" });
+    const editor = h("div", {});
+    const recalc = () => {
+      if (!picked.id) { totalLine.replaceChildren(); return; }
+      const o = draft.options.find((x) => x.id === picked.id);
+      const total = o.allocations.reduce((sum, a, i) => sum + Math.max(0, Math.round(Number(amountBoxes[i].value) || 0)) * 100, 0);
+      const over = total > draft.limits.limit_cents;
+      signoffRow.hidden = !over;
+      totalLine.replaceChildren(h("span", {}, "Total after your changes"), h("strong", { class: over ? "bad-text" : "" }, fmtMoney(total), over ? ` (over by ${fmtMoney(total - draft.limits.limit_cents)})` : ""));
+    };
+    const pick = (id) => {
+      picked.id = id;
+      const o = draft.options.find((x) => x.id === id);
+      Object.keys(amountBoxes).forEach((k) => delete amountBoxes[k]);
+      editor.replaceChildren(h("p", { class: "hint" }, "You can change any amount (whole dollars) before approving. Only the changes you make here are applied."),
+        h("table", { class: "alloc" }, h("tbody", {}, o.allocations.map((a, i) => {
+          const box = h("input", { type: "number", min: "0", step: "1", value: String(a.amount_cents / 100), "aria-label": `${a.event} ${a.category} amount`, oninput: recalc });
+          amountBoxes[i] = box;
+          return h("tr", {}, h("td", {}, h("div", { class: "strong" }, a.event), h("div", { class: "why" }, a.category)), h("td", { class: "num" }, "$", box));
+        }))), totalLine);
+      radios.forEach((r) => { r.checked = r.value === id; });
+      recalc();
+    };
+    const radios = draft.options.map((o) => h("input", { type: "radio", name: "rv-option", value: o.id, id: `rv-${o.id}`, onchange: () => pick(o.id) }));
+    const send = async (outcome) => {
+      const body = { action: "review", request_id: row.id, outcome, notes: notes.value };
+      if (outcome === "approved") {
+        if (!picked.id) { out.replaceChildren(h("div", { class: "banner" }, "Choose the option you're approving.")); return; }
+        const o = draft.options.find((x) => x.id === picked.id);
+        body.option_id = picked.id;
+        body.amounts = o.allocations.map((a, i) => ({ index: i, amount_dollars: Math.round(Number(amountBoxes[i].value) || 0) })).filter((e, i) => e.amount_dollars * 100 !== o.allocations[i].amount_cents);
+        body.over_limit_signoff = signoff.checked;
+      } else if (!notes.value.trim()) { out.replaceChildren(h("div", { class: "banner" }, "Write in the notes what needs to change or what is unresolved.")); notes.focus(); return; }
+      const label = outcome === "approved" ? `Approve option ${picked.id}?` : outcome === "corrections" ? "Send back for new options?" : "Mark as unresolved?";
+      const text = outcome === "approved" ? "This saves the reviewed budget with your name and the time. Board members will be able to see it. It doesn't spend or move any money." : outcome === "corrections" ? "BudgetPilot drafts new options using your notes. This uses a few AI runs." : "The request is held with your notes.";
+      if (!(await confirmDialog({ title: label, text, confirm: "Yes" }))) return;
+      buttons.forEach((b) => { b.disabled = true; });
+      out.replaceChildren(h("div", { class: "working", role: "status" }, h("span", { class: "spinner", "aria-hidden": "true" }), outcome === "corrections" ? "Drafting new options… this can take up to a minute." : "Saving…"));
+      try {
+        const ans = await agentWithRetries(body, out);
+        if (!ans || !ans.ok) { out.replaceChildren(h("div", { class: "banner bad" }, h("strong", {}, "Not saved. "), ((ans && ans.reasons) || ["Something went wrong."]).join(" "))); buttons.forEach((b) => { b.disabled = false; }); return; }
+        await loadPlans();
+        state.results = await api.listResults();
+        await openPlanDetail(row.id);
+        toast(ans.reasons[0]);
+        if (ans.status === "reviewed") confetti();
+      } catch (e) { out.replaceChildren(h("div", { class: "banner bad" }, friendlyError(e))); buttons.forEach((b) => { b.disabled = false; }); }
+    };
+    const buttons = [
+      h("button", { class: "btn", type: "button", onclick: () => send("approved") }, "✅ Approve"),
+      h("button", { class: "btn ghost", type: "button", onclick: () => send("corrections") }, "↩ Send back for changes"),
+      h("button", { class: "btn ghost", type: "button", onclick: () => send("unresolved") }, "⏸ Unresolved"),
+    ];
+    return h("section", { class: "card review", style: "--i:2" },
+      h("h2", {}, "🖊️ Your review"),
+      h("p", { class: "sub" }, "Pick one outcome. Approving saves the budget with your name and the time; nothing is bought or paid."),
+      h("div", { class: "rv-options" }, draft.options.map((o, i) => h("label", { class: "rv-pick", for: `rv-${o.id}` }, radios[i], h("span", { class: "q-no" }, o.id), " ", o.name, " · ", fmtMoney(o.total_cents), o.over_limit ? h("span", { class: "pill warn" }, "over limit") : null))),
+      editor, signoffRow,
+      h("label", { for: "rv-notes" }, "Notes"), notes,
+      h("div", { class: "actions" }, ...buttons), out);
+  }
+
+  // Draft options waiting more than one business day (P14: reminder to the treasurer).
+  function overdueReviews() {
+    const businessDaysSince = (iso) => { let d = new Date(iso), n = 0; const now = new Date(); while (d < now) { d = new Date(d.getTime() + 86400000); if (d <= now && d.getDay() !== 0 && d.getDay() !== 6) n++; } return n; };
+    return state.plans.filter((p) => (p.status === "options_ready" || p.status === "needs_signoff") && businessDaysSince(p.updated_at || p.created_at) >= 1);
+  }
+
   function planDetailView() {
     const id = decodeURIComponent(location.hash.replace(/^#\/plan\//, ""));
     const pd = state.planDetail;
@@ -1235,6 +1362,8 @@
         row.priorities ? h("p", {}, h("strong", {}, "Priorities: "), row.priorities) : null,
         row.stated_funds_text ? h("p", {}, h("strong", {}, "Available funds you typed: "), row.stated_funds_text) : null,
         row.photo_path ? h("p", { class: "hint" }, "📷 A calendar photo was attached.") : null),
+      (pd.data.results || []).length ? resultCard(pd.data.results[pd.data.results.length - 1]) : null,
+      (row.status === "options_ready" || row.status === "needs_signoff") && t5 ? reviewCard(row, t5.output) : null,
       questionsCard(row, questions, answers),
       t1 ? registrationCard(t1.output) : null,
       t2 ? assessmentCard(t2.output, (row.input_version ?? 1) > 1) : null,
@@ -1248,10 +1377,12 @@
       topbar(), previewBanner(),
       h("div", { class: "banner info" }, h("strong", {}, "View only."), " You can see BudgetPilot's reviewed budget plans. Only the treasurer can use the agent."),
       statusHero(false),
-      h("section", { class: "card empty", style: "--i:1" },
-        h("div", { class: "art floaty" }, "🗳️"),
-        h("h2", {}, "No reviewed plans yet"),
-        h("p", { class: "muted" }, "When the treasurer reviews and approves a budget plan, it shows up here.")));
+      (state.results || []).length
+        ? (state.results || []).map((r) => resultCard(r, { heading: "📘 Reviewed budget", showTitle: true }))
+        : h("section", { class: "card empty", style: "--i:1" },
+            h("div", { class: "art floaty" }, "🗳️"),
+            h("h2", {}, "No reviewed plans yet"),
+            h("p", { class: "muted" }, "When the treasurer reviews and approves a budget plan, it shows up here.")));
   }
 
   function notListedView() {
