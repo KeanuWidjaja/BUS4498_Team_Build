@@ -162,7 +162,7 @@ Internal record for the BudgetPilot build (build-agent-from-specs skill). It hol
 | MEM1 Memory #1 | Approved budget rules, categories, limits in a builders-only file | Rules shown in what the agent looked at | `context/` file | Planned | | Contents needed |
 | MEM2 Memory #2 | Funds, limits, priorities in a table a person keeps current | Editable table; newest record used | Table + page | Planned | Update funds | |
 | MEM3 Memory #3 | Planned and actual spending per event, replaced by newer records | Spending history page | Table | Planned | Post-event entry | A2; actuals now from the sheet (memory #3), plans and reviews in memory #5 |
-| MEM4 Memory #4 + lessons | Lessons only from post-event reviews; source, topic, off switch; relevant ones only; expiry | Lessons page; lessons named in what the agent looked at | Lessons table + scheduled job | Planned | Review → lesson → next forecast; expiry after 1 year | Q4: 1 year |
+| MEM4 Memory #4 + lessons | Lessons only from post-event reviews; source, topic, off switch; relevant ones only; expiry | Lessons page; lessons named in what the agent looked at | Lessons table + scheduled job | Built (G7) | Review → lesson → next forecast; expiry after 1 year | Q4: 1 year; lessons table, one per post-event review; treasurer switch with reason; pg_cron daily expiry; up to 10 relevant lessons named in T5 |
 | MEM5 Never twice | Never recommend an over-funds plan without flagging the shortfall and requesting treasurer review | Flag + hold | Code + database | Planned | Over-funds case | Q1 = (b) |
 | ACC1 Hosting: who | Only Keanu uses the agent; board members view | Board sign-in is view-only | Sign-in + row-level security | Planned | Board login cannot submit or see drafts | Q3: reviewed results only |
 | UP1 Hosting: uploads | Calendar photos, receipts, Venmo screenshots | Upload works with size/type limits | Storage bucket | Planned | Made-up receipt image; calendar photo | Q7: Venmo screenshots dropped |
@@ -180,7 +180,7 @@ Internal record for the BudgetPilot build (build-agent-from-specs skill). It hol
 | **G4 · Answer the agent's questions:** see one question per gap; answer; the check reruns; mark details unavailable → held | R5–R8 | `draft_clarification_questions`, `record_clarification_response` | **Accepted by Keanu 2026-12-04** |
 | **G5 · Get budget options:** spending comparison and at least two options; flagged over-limit option held for sign-off | R9–R12, MEM5, SO1 (over-limit) | `compare_spending`, `draft_budget_options` (T5 skill) | **Built 2026-12-04** (simplified; see G5 evidence) |
 | **G6 · Review and release:** review page with three outcomes and sign-off; corrections loop; reviewed result; board members see reviewed results only; overdue reminder; "Report a problem" | R13–R18, SO1, A2, REP1, N1 | `present_for_review`, `revise_planning_result` (code); reminder as a dashboard banner | **Accepted 2026-12-04** (simplified; see G6 evidence) |
-| **G7 · Learn from events:** post-event review; lessons list with on/off switch; 1-year expiry; lessons named in later drafts | MEM4, P10, P11 | `learn_lesson`, Cron expiry | Planned |
+| **G7 · Learn from events:** post-event review; lessons list with on/off switch; 1-year expiry; lessons named in later drafts | MEM4, P10, P11 | `learn_lesson`, Cron expiry | **Accepted 2026-12-04** (see G7 evidence) |
 | **G8 · Test mode and go live:** `dry_run` everywhere; test-plan cases; HANDOFF.md; publish on GitHub Pages | TM1, test plan | `test-plan.md` from the team | Planned |
 
 - G1 accepted 2026-12-04 ("it works").
@@ -190,9 +190,37 @@ Internal record for the BudgetPilot build (build-agent-from-specs skill). It hol
 - G4 OK'd 2026-12-04 ("OK, build G4"); built and verified the same day; accepted ("Accept G4"). 
 - 2026-12-04: Keanu: "you dont need my approval for building" and asked to speed up and simplify. Groups are now built without a build-list checkpoint.
 - G5 built 2026-12-04.
-- G6 built 2026-12-04 ("Start G6"); accepted ("Accept G6"). Next: G7 lessons, then the G8 test plan and handoff.
+- G6 built 2026-12-04 ("Start G6"); accepted ("Accept G6").
+- G7 built 2026-12-04 ("Start G7"); accepted ("Accept G7"). Next: G8 test plan and handoff.
 - Other clubs (2026-12-04): **each club runs its own copy**; club name, categories and rules are settings, not built in. Plans unchanged.
 - Publication status: local; the team uploads with GitHub Desktop.
+
+### G7 evidence (2026-12-04)
+- **Migration `g7_lessons`:**
+  - `post_event_reviews` (one per reviewed budget; permanent; final spending by category, attendance and reasons).
+  - `lessons` (one per post-event review, using unique `learned_from` + `outcome`; keeps its source, topic, learned date, and an expiry 1 year later). Only the on/off switch can change, through `set_lesson_active()` (treasurer only, needs a reason); lessons can't be deleted.
+  - `pg_cron` job `budgetpilot-expire-lessons` runs daily and switches expired lessons off.
+  - RLS on both tables, treasurer read only, `revoke all` with explicit grants.
+- **Agent function v13:**
+  - New `post_event` action. Code reads the actual amounts and compares them with the reviewed budget by category.
+  - The model then words one lesson. Code checks it: one sentence, the topic is a category or "General", no wording that loosens a rule ("approve", "lower the reserve", "ignore", "exceed"…), and no numbers that aren't in the review.
+  - The post-event review is kept even if the lesson fails; "Learn the lesson" retries up to 3 times.
+  - Before T5, up to 10 active, unexpired lessons whose topic matches the request's categories are put in a `<lessons_learned>` block. The draft saves them as `lessons_considered`, which shows what BudgetPilot looked at.
+- **Website:**
+  - "📝 After the event" card on a reviewed budget, with actual spending per category, attendance and reasons, then a planned-versus-actual table and the lesson.
+  - "🧠 Lessons" card in Settings with an On/Off/Expired label and a switch that needs a reason.
+  - "Lessons BudgetPilot looked at" list on the budget options. `?v=g7`.
+- **Tests:** `tests/lessons.test.ts` (5 tests: money parsing and comparison, form refusals, the lesson check, read-back filtering); 47/47 total.
+- **Live checks:**
+  - Post-event review on "G4 TEST two gaps": Food $648.25 against $590 planned (+$58.25), 52 people came.
+  - Lesson L-1 (Food) was learned: "Food ran $58.25 over plan when attendance reached 52, so budget future food estimates with a margin for higher-than-expected turnout." It shows on the budget and in Settings, with an expiry of 12/4/2027.
+  - Switch off/on tested and rolled back.
+  - Editing or deleting a lesson is blocked, and so is a board viewer switching one.
+  - Expiry job scheduled daily at 08:15 UTC.
+- **Not run live:** a new draft citing L-1 (that needs a new request and several AI runs); covered by unit tests and left for the G8 test plan.
+- **Fixed during checks:**
+  - Sign out ended the account's sessions in every browser; now it signs out only the current browser.
+  - The app now detects an ended sign-in and shows the sign-in page instead of failing with "Only the signed-in treasurer…". `?v=g7b`.
 
 ### G6 evidence (2026-12-04)
 - **Simplified (build without checkpoint):** T6 review is done by the treasurer only; T7 applies the review in code (no AI); the overdue reminder is a dashboard banner, not a scheduled job.
@@ -319,6 +347,10 @@ Internal record for the BudgetPilot build (build-agent-from-specs skill). It hol
 | Agent function (G6) | Review action, T7 in code | `our_team_agent/supabase/functions/agent/` | No secrets | Same | Deployed v12; local files match |
 | Options tests (G6) | Notes wording, applyReview | `our_team_agent/tests/options.test.ts` | Made-up data only | Same | Local; 42/42 total |
 | Website G6 | Review card, reviewed result, board list, report a problem, banners | `our_team_agent/site/` | Publishable key only | Same | Local; checked live (`?v=g6b`) |
+| G7 migration | Post-event reviews, lessons, expiry job | `our_team_agent/supabase/migrations/20261204000008_g7_lessons.sql` | No secrets | Same | Applied; local file |
+| Agent function (G7) | post_event action, lessons in T5 | `our_team_agent/supabase/functions/agent/` (+ `lessons.ts`) | No secrets | Same | Deployed v13; local files match |
+| Lessons tests | Post-event parsing, lesson checks, read-back | `our_team_agent/tests/lessons.test.ts` | Made-up data only | Same | Local; 47/47 total |
+| Website G7 | After-the-event card, Lessons in Settings, sign-out and ended-sign-in fixes | `our_team_agent/site/` | Publishable key only | Same | Local; checked live (`?v=g7b`) |
 
 ## Context and output-template inventory
 

@@ -11,6 +11,8 @@
 //           {action: "answer", request_id, answers: [{question_id, text}], unavailable?: true}
 //           {action: "review", request_id, outcome: "approved"|"corrections"|"unresolved", option_id?,
 //            amounts?: [{index, amount_dollars}], notes?, over_limit_signoff?}  (Group 6; T6 + T7 in code)
+//           {action: "post_event", result_id, actuals: [{category, amount}], attendance?, reasons}
+//            (Group 7: saves the post-event review, then learns one lesson from it)
 //           dry_run: true decides as usual but saves nothing (permission-rules.md rule 10);
 //           "model" may be one of TEST_MODELS, in test mode only.
 // OPTIONS → CORS preflight. Every answer carries CORS headers (rule 6).
@@ -27,6 +29,7 @@ import {
   findingsFrom, t3Prompt, checkQuestions, readAnswers, T3_SCHEMA,
   type PlanningForm, type Confirmation, type LatestRead, type Registration, type Assessment, type Answer,
 } from "./planning.ts";
+import { readPostEvent, lessonPrompt, checkLesson, relevantLessons, lessonsBlock, LESSON_SCHEMA, type Lesson } from "./lessons.ts";
 import { comparePast, limits, t5Prompt, checkOptions, applyReview, T5_SCHEMA, type Comparison, type Draft, type PastEvent, type AmountEdit } from "./options.ts";
 
 const CORS = {
@@ -381,7 +384,10 @@ async function optionsStep(st: RunState, requestId: string | null, settings: Rec
       return done(st, requestId, "held", [why], extra);
     }
     const { data: lastReview } = requestId ? await db.from("reviews").select("notes").eq("request_id", requestId).eq("outcome", "corrections").order("id", { ascending: false }).limit(1).maybeSingle() : { data: null };
-    const p = t5Prompt(registration, comparison, lim, String(settings.budget_rules ?? ""), lastReview?.notes ?? "");
+    const { data: allLessons } = await db.from("lessons").select("id, lesson, topic, created_at, expires_at, active").eq("active", true).order("id", { ascending: false }).limit(100);
+    const useLessons = relevantLessons((allLessons ?? []) as Lesson[], registration);
+    st.checked.push(`lessons: ${useLessons.length} relevant of ${(allLessons ?? []).length} active`);
+    const p = t5Prompt(registration, comparison, lim, String(settings.budget_rules ?? ""), lastReview?.notes ?? "", lessonsBlock(useLessons));
     let checked: Draft | null = null;
     const r = await attempt(st, requestId, "T5", p.system, p.user, T5_SCHEMA, null, (data) => {
       const c = checkOptions(data, registration, lim);
@@ -390,6 +396,7 @@ async function optionsStep(st: RunState, requestId: string | null, settings: Rec
     });
     if ("stop" in r) return r.stop;
     draft = checked as unknown as Draft;
+    draft.lessons_considered = useLessons.map((l) => ({ id: l.id, lesson: l.lesson, topic: l.topic }));
     await saveRun(st, requestId, { task: "T5", attempt: t5Prior.attempts + 1, status: "completed", output: draft, model: st.model, input_tokens: r.usage.input_tokens, output_tokens: r.usage.output_tokens, ms: r.ms });
   }
   extra.draft = draft;
@@ -401,6 +408,44 @@ async function optionsStep(st: RunState, requestId: string | null, settings: Rec
   }
   await setStatus(st, requestId, "options_ready", null);
   return done(st, requestId, "options_ready", [`${draft.options.length} budget options are ready for review.`], extra);
+}
+// ---- Learn one lesson from a saved post-event review (memory #4). The review is kept even if this fails. ----
+// deno-lint-ignore no-explicit-any
+async function lessonStep(st: RunState, res: any, per: any): Promise<Response> {
+  const requestId = res.request_id as string;
+  const { data: existing } = await db.from("lessons").select("*").eq("learned_from", per.id).maybeSingle();
+  if (existing) return done(st, requestId, "lesson_saved", ["The post-event review is saved, and its lesson was already learned."], { lesson: existing, post_event_review_id: per.id });
+  const settings = await readSettings();
+  const cap = Number(settings.daily_ai_cap ?? 0);
+  const keep = "The post-event review is saved.";
+  if (settings.paused === true) return done(st, requestId, "lesson_pending", [`${keep} BudgetPilot is paused, so no lesson was learned yet.`], { post_event_review_id: per.id });
+  if (!ai()) return done(st, requestId, "lesson_pending", [`${keep} The AI key isn't set up, so no lesson was learned yet.`], { post_event_review_id: per.id });
+  if (await aiRunsToday() >= cap) return done(st, requestId, "lesson_pending", [`${keep} The daily AI limit (${cap}) is reached; try "Learn the lesson" again tomorrow.`], { post_event_review_id: per.id });
+  const prior = await priorRuns(st, requestId, "lesson");
+  const n = prior.attempts + 1;
+  if (n > MAX_ATTEMPTS) return done(st, requestId, "lesson_pending", [`${keep} BudgetPilot couldn't word a lesson that passed its checks after ${MAX_ATTEMPTS} tries, so none was saved.`], { post_event_review_id: per.id });
+  const categories = categoriesFrom(settings);
+  const p = lessonPrompt(res.title, per.actuals, per.attendance, per.reasons, categories);
+  const t0 = Date.now();
+  try {
+    const out = await callModel(st.model, p.system, p.user, LESSON_SCHEMA, null);
+    const c = checkLesson(out.data, categories, per.actuals, per.reasons, per.attendance);
+    if (!c.lesson) throw Object.assign(new Retryable(c.problem!), { usage: out.usage });
+    addUsage(st, out.usage);
+    const { data: saved, error } = await db.from("lessons").insert({ lesson: c.lesson.lesson, topic: c.lesson.topic, learned_from: per.id }).select("*").single();
+    if (error) {
+      if (/one_lesson_per_outcome|duplicate/.test(error.message)) return done(st, requestId, "lesson_saved", ["The lesson was already learned."], { post_event_review_id: per.id });
+      throw new Error(`Could not save the lesson: ${error.message}`);
+    }
+    await saveRun(st, requestId, { task: "lesson", attempt: n, status: "completed", output: saved, model: st.model, input_tokens: out.usage.input_tokens, output_tokens: out.usage.output_tokens, ms: Date.now() - t0 });
+    return done(st, requestId, "lesson_saved", [`${keep} Lesson learned: “${saved.lesson}”`], { lesson: saved, post_event_review_id: per.id });
+  } catch (err) {
+    const u = (err as { usage?: Usage }).usage;
+    if (!(err instanceof Retryable) && !(err instanceof Final)) throw err;
+    addUsage(st, u);
+    await saveRun(st, requestId, { task: "lesson", attempt: n, status: "failed", error: (err as Error).message, model: st.model, input_tokens: u?.input_tokens ?? null, output_tokens: u?.output_tokens ?? null, ms: Date.now() - t0 });
+    return done(st, requestId, "lesson_pending", [`${keep} No lesson yet: ${(err as Error).message} You can press “Learn the lesson” to try again (${MAX_ATTEMPTS - n} tr${MAX_ATTEMPTS - n === 1 ? "y" : "ies"} left).`], { post_event_review_id: per.id });
+  }
 }
 const fmtUsd = (c: number) => `$${(c / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -593,7 +638,29 @@ Deno.serve(async (req) => {
       return await runWorkflow(st, id, formFromRow(row, await answersSoFar(id)), row.photo_path);
     }
 
-    if (action !== "start") return reply({ ok: false, status: "refused", reasons: ['Unknown action. Use "start", "continue", "answer" or "review".'], ms: ms(), usage: null }, 400);
+    if (action === "post_event") {
+      // Group 7: the treasurer's post-event review (a trusted outcome), then one lesson from it.
+      if (dryRun) return reply({ ok: false, status: "refused", reasons: ["Post-event reviews aren't part of test mode."], dry_run: true, ms: ms(), usage: null }, 400);
+      const resultId = Number(body.result_id);
+      const { data: res } = await db.from("reviewed_results").select("id, request_id, title, result").eq("id", resultId).maybeSingle();
+      if (!res) return reply({ ok: false, status: "refused", reasons: ["No such reviewed budget."], ms: ms(), usage: null }, 404);
+      const { data: reqRow } = await db.from("planning_requests").select("input_version").eq("id", res.request_id).single();
+      st.version = reqRow!.input_version;
+      let { data: per } = await db.from("post_event_reviews").select("*").eq("result_id", resultId).maybeSingle();
+      if (!per) {
+        const r = readPostEvent(body, res.result);
+        if (r.errors.length) return reply({ ok: false, status: "refused", reasons: r.errors, ms: ms(), usage: null }, 400);
+        const { data, error } = await db.from("post_event_reviews").insert({ request_id: res.request_id, result_id: resultId, actuals: r.actuals, attendance: r.attendance, reasons: r.reasons, reviewed_by: who.id }).select("*").single();
+        if (error) {
+          if (/paused/.test(error.message)) return reply({ ok: true, status: "paused", reasons: ["BudgetPilot is paused by the treasurer. Nothing was saved."], ms: ms(), usage: null });
+          throw new Error(`Could not save the post-event review: ${error.message}`);
+        }
+        per = data;
+      }
+      return await lessonStep(st, res, per);
+    }
+
+    if (action !== "start") return reply({ ok: false, status: "refused", reasons: ['Unknown action. Use "start", "continue", "answer", "review" or "post_event".'], ms: ms(), usage: null }, 400);
 
     const { form, errors } = readForm(body);
     if (errors.length) return reply({ ok: false, status: "refused", reasons: errors, dry_run: dryRun, ms: ms(), usage: null }, 400);

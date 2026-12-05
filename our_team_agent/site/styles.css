@@ -376,3 +376,9 @@ label.check { display: flex; gap: 8px; align-items: center; margin: 8px 0; font-
 [hidden] { display: none !important; }
 .bad-text { color: var(--bad); }
 .result { border: 2px solid var(--good-soft); }
+
+/* Group 7: lessons */
+.good-banner { background: var(--good-soft); }
+.good-banner strong { color: var(--good); }
+.card form .actions { margin-top: 12px; }
+.lessons li .reg-head { gap: 8px; flex-wrap: wrap; }

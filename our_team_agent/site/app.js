@@ -50,12 +50,19 @@
     const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.publishableKey);
     return {
       sb,
-      async session() { return (await sb.auth.getSession()).data.session; },
+      async session() {
+        const s = (await sb.auth.getSession()).data.session;
+        if (!s) return null;
+        // A sign-in ended elsewhere (or expired) still sits in this browser: check it, and show the sign-in page if it's gone.
+        const { error } = await sb.auth.getUser();
+        if (error) { await sb.auth.signOut({ scope: "local" }); return null; }
+        return s;
+      },
       async signIn(email, password) {
         const { error } = await sb.auth.signInWithPassword({ email, password });
         if (error) throw error;
       },
-      async signOut() { await sb.auth.signOut(); },
+      async signOut() { await sb.auth.signOut({ scope: "local" }); }, // this browser only; other devices stay signed in
       async role() {
         const { data, error } = await sb.rpc("my_role");
         if (error) throw error;
@@ -142,7 +149,11 @@
         if (e2) throw e2;
         if (e3) throw e3;
         if (e4) throw e4;
-        return row ? { row, runs, questions, answers, reviews: reviews || [], results: results || [] } : null;
+        const resultIds = (results || []).map((r) => r.id);
+        const { data: postEvents } = resultIds.length ? await sb.from("post_event_reviews").select("*").in("result_id", resultIds) : { data: [] };
+        const perIds = (postEvents || []).map((p) => p.id);
+        const { data: lessons } = perIds.length ? await sb.from("lessons").select("*").in("learned_from", perIds) : { data: [] };
+        return row ? { row, runs, questions, answers, reviews: reviews || [], results: results || [], postEvents: postEvents || [], lessons: lessons || [] } : null;
       },
       // ----- Group 6: reviewed results (board viewers see only these) and problem reports -----
       async listResults() {
@@ -158,6 +169,16 @@
         const { data, error } = await sb.from("problem_reports").select("*").order("id", { ascending: false }).limit(20);
         if (error) throw error;
         return data;
+      },
+      // ----- Group 7: lessons -----
+      async listLessons() {
+        const { data, error } = await sb.from("lessons").select("*").order("id", { ascending: false }).limit(100);
+        if (error) throw error;
+        return data;
+      },
+      async setLessonActive(id, active, reason) {
+        const { error } = await sb.rpc("set_lesson_active", { p_id: id, p_active: active, p_reason: reason });
+        if (error) throw error;
       },
       async uploadPhoto(file) {
         const s = (await sb.auth.getSession()).data.session;
@@ -232,6 +253,8 @@
       async listResults() { return []; },
       async reportProblem() { },
       async listReports() { return []; },
+      async listLessons() { return []; },
+      async setLessonActive() { },
       async getRequest(id) { return sampleRequests.find((r) => r.row.id === id) || null; },
       async uploadPhoto(file) { return `preview/${file.name}`; },
       async agentCall(body) {
@@ -529,6 +552,7 @@
     state.settings = await api.settings();
     if (state.role === "treasurer") {
       [state.history, state.people, state.plans, , state.reports] = await Promise.all([api.history(), api.people(), api.listRequests(), loadMoney(), api.listReports()]);
+      state.lessons = await api.listLessons();
     }
     state.results = await api.listResults();
     state.agent = await agentStatus();
@@ -704,6 +728,7 @@
           parse: (v) => (v.trim() ? v.trim() : null),
           successMsg: "Budget rules updated.",
         })),
+      lessonsCard(),
       h("div", { class: "section-title" }, h("h2", {}, "History"), h("span", { class: "muted" }, "Permanent: changes can't be edited or deleted.")),
       h("section", { class: "card", style: "--i:2" },
         state.history.length
@@ -1102,7 +1127,7 @@
     while (ans && ans.status === "retrying") {
       for (let s = ans.retry_in_seconds || 10; s > 0; s--) { out.replaceChildren(h("div", { class: "working" }, `${ans.reasons[0]} (${s} s)`)); await sleep(1000); }
       out.replaceChildren(h("div", { class: "working", role: "status" }, h("span", { class: "spinner", "aria-hidden": "true" }), "Trying again…"));
-      ans = await api.agentCall({ action: "continue", request_id: body.request_id });
+      ans = await api.agentCall(body.action === "post_event" ? body : { action: "continue", request_id: body.request_id });
     }
     return ans;
   }
@@ -1208,7 +1233,86 @@
         h("h3", { class: "form-sub" }, "Gains"), h("ul", { class: "plain" }, o.gains.map((g) => h("li", {}, "✓ ", g))),
         h("h3", { class: "form-sub" }, "Left underfunded"), h("ul", { class: "plain" }, o.underfunded.map((u) => h("li", {}, h("strong", {}, u.item), u.note ? h("div", { class: "why" }, u.note) : null))),
         h("details", {}, h("summary", {}, "Assumptions"), h("ul", { class: "plain" }, o.assumptions.map((a) => h("li", {}, a.text, " ", h("span", { class: "tag" + (a.is_estimate ? " est" : "") }, BASIS_LABEL[a.basis] || a.basis)))))))),
+      d.lessons_considered && d.lessons_considered.length ? h("div", {}, h("h3", { class: "form-sub" }, "🧠 Lessons BudgetPilot looked at"), h("ul", { class: "plain" }, d.lessons_considered.map((l) => h("li", {}, h("span", { class: "q-no" }, `L-${l.id}`), " ", l.lesson, " ", h("span", { class: "tag" }, l.topic))))) : null,
       d.notes_for_reviewer && d.notes_for_reviewer.length ? h("div", {}, h("h3", { class: "form-sub" }, "Notes for the reviewer"), h("ul", { class: "plain" }, d.notes_for_reviewer.map((n) => h("li", {}, n)))) : null);
+  }
+
+  // ----- Group 7: learn from events -----
+  function lessonsCard() {
+    const list = state.lessons || [];
+    const now = Date.now();
+    return h("section", { class: "card", style: "--i:2" },
+      h("h2", {}, "🧠 Lessons"),
+      h("p", { class: "sub" }, "BudgetPilot learns one lesson from each post-event review you save, and names the relevant ones when it drafts options. A lesson can only add caution. Lessons expire 1 year after they're learned. Switch any lesson off if it's wrong."),
+      list.length ? h("ul", { class: "history lessons" }, list.map((l) => {
+        const expired = new Date(l.expires_at).getTime() <= now;
+        const state_ = expired ? "Expired" : l.active ? "On" : "Off";
+        return h("li", {},
+          h("div", { class: "reg-head" }, h("span", { class: "q-no" }, `L-${l.id}`), h("strong", {}, l.lesson), h("span", { class: "spacer" }),
+            h("span", { class: "pill " + (state_ === "On" ? "good" : "") }, state_),
+            expired ? null : h("button", { class: "btn ghost small", type: "button", onclick: async () => {
+              const ans = await askReason({ title: l.active ? "Switch this lesson off?" : "Switch this lesson back on?", text: l.lesson, confirm: l.active ? "Switch off" : "Switch on" });
+              if (!ans) return;
+              try { await api.setLessonActive(l.id, !l.active, ans.reason); state.lessons = await api.listLessons(); render(); toast(l.active ? "Lesson switched off." : "Lesson switched on."); }
+              catch (e) { toast(friendlyError(e)); }
+            } }, l.active ? "Switch off" : "Switch on")),
+          h("div", { class: "when" }, `${l.topic} · learned ${fmtWhen(l.created_at)} · expires ${new Date(l.expires_at).toLocaleDateString()}`),
+          l.switched_reason ? h("div", { class: "why" }, `Last switched ${fmtWhen(l.switched_at)}: “`, l.switched_reason, "”") : null);
+      })) : h("div", { class: "empty" }, h("div", { class: "art floaty" }, "🧠"), h("p", { class: "muted" }, "No lessons yet. After an event, open its reviewed budget and fill in “After the event”.")));
+  }
+
+  function postEventCard(row, res, postEvents, lessons) {
+    if (state.role !== "treasurer") return null;
+    const per = postEvents.find((p) => p.result_id === res.id);
+    const out = h("div", { "aria-live": "polite" });
+    const send = async (body, btn) => {
+      btn.disabled = true;
+      out.replaceChildren(h("div", { class: "working", role: "status" }, h("span", { class: "spinner", "aria-hidden": "true" }), "Saving and learning a lesson…"));
+      try {
+        const ans = await agentWithRetries({ action: "post_event", request_id: row.id, result_id: res.id, ...body }, out);
+        if (!ans || !ans.ok) { out.replaceChildren(h("div", { class: "banner bad" }, h("strong", {}, "Not saved. "), ((ans && ans.reasons) || ["Something went wrong."]).join(" "))); btn.disabled = false; return; }
+        if (state.role === "treasurer") state.lessons = await api.listLessons();
+        await openPlanDetail(row.id);
+        toast(ans.reasons[0]);
+      } catch (e) { out.replaceChildren(h("div", { class: "banner bad" }, friendlyError(e))); btn.disabled = false; }
+    };
+    if (per) {
+      const lesson = lessons.find((l) => l.learned_from === per.id);
+      const retry = h("button", { class: "btn ghost small", type: "button" }, "Learn the lesson");
+      retry.onclick = () => send({}, retry);
+      return h("section", { class: "card", style: "--i:3" },
+        h("h2", {}, "📝 After the event"),
+        h("p", { class: "sub" }, `Saved ${fmtWhen(per.reviewed_at)}${per.attendance !== null ? ` · ${per.attendance} people came` : ""}. Permanent.`),
+        h("div", { class: "table-wrap" }, h("table", {},
+          h("thead", {}, h("tr", {}, h("th", {}, "Category"), h("th", { class: "num" }, "Planned"), h("th", { class: "num" }, "Actual"), h("th", { class: "num" }, "Difference"))),
+          h("tbody", {}, per.actuals.map((a) => h("tr", {}, h("td", { class: "strong" }, a.category), h("td", { class: "num" }, fmtMoney(a.planned_cents)), h("td", { class: "num" }, fmtMoney(a.actual_cents)),
+            h("td", { class: "num" + (a.diff_cents > 0 ? " bad-text" : "") }, `${a.diff_cents > 0 ? "+" : a.diff_cents < 0 ? "−" : ""}${fmtMoney(Math.abs(a.diff_cents))}`)))))),
+        h("p", {}, h("strong", {}, "Why it differed: "), per.reasons),
+        lesson ? h("div", { class: "banner good-banner" }, h("strong", {}, `🧠 Lesson L-${lesson.id} (${lesson.topic}): `), lesson.lesson, lesson.active ? "" : " (switched off)")
+          : h("div", {}, h("p", { class: "muted" }, "No lesson learned yet."), retry),
+        out);
+    }
+    const cats = [...new Set(res.result.allocations.map((a) => a.category))];
+    const planned = (c) => res.result.allocations.filter((a) => a.category === c).reduce((s, a) => s + a.amount_cents, 0);
+    const boxes = cats.map((c) => h("input", { type: "text", inputmode: "decimal", placeholder: "$0.00", "aria-label": `Actual spent on ${c}`, maxlength: "20" }));
+    const attendance = h("input", { type: "number", min: "0", step: "1", id: "pe-att", placeholder: "optional" });
+    const reasons = h("textarea", { id: "pe-reasons", rows: "3", maxlength: "4000", placeholder: "Why did spending differ from the plan? (or say it didn't)" });
+    const btn = h("button", { class: "btn", type: "submit" }, "Save and learn a lesson");
+    return h("section", { class: "card", style: "--i:3" },
+      h("h2", {}, "📝 After the event"),
+      h("p", { class: "sub" }, "When the event is over, enter what was actually spent. BudgetPilot compares it with this budget and learns one short lesson for future plans. This uses one AI run."),
+      h("form", { onsubmit: (e) => {
+        e.preventDefault();
+        const actuals = cats.map((c, i) => ({ category: c, amount: boxes[i].value.trim() })).filter((a) => a.amount);
+        if (!actuals.length) { out.replaceChildren(h("div", { class: "banner" }, "Enter what was actually spent for at least one category.")); return; }
+        if (!reasons.value.trim()) { out.replaceChildren(h("div", { class: "banner" }, "Say briefly why spending differed (or that it didn't).")); reasons.focus(); return; }
+        send({ actuals, attendance: attendance.value, reasons: reasons.value }, btn);
+      } },
+        h("table", { class: "alloc" }, h("tbody", {}, cats.map((c, i) => h("tr", {}, h("td", {}, h("div", { class: "strong" }, c), h("div", { class: "why" }, `Planned ${fmtMoney(planned(c))}`)), h("td", { class: "num" }, boxes[i]))))),
+        h("label", { for: "pe-att" }, "How many people came"), attendance,
+        h("label", { for: "pe-reasons" }, "Reasons for big differences"), reasons,
+        h("div", { class: "actions" }, btn)),
+      out);
   }
 
   // ----- Group 6: review and release -----
@@ -1363,6 +1467,7 @@
         row.stated_funds_text ? h("p", {}, h("strong", {}, "Available funds you typed: "), row.stated_funds_text) : null,
         row.photo_path ? h("p", { class: "hint" }, "📷 A calendar photo was attached.") : null),
       (pd.data.results || []).length ? resultCard(pd.data.results[pd.data.results.length - 1]) : null,
+      (pd.data.results || []).length ? postEventCard(row, pd.data.results[pd.data.results.length - 1], pd.data.postEvents || [], pd.data.lessons || []) : null,
       (row.status === "options_ready" || row.status === "needs_signoff") && t5 ? reviewCard(row, t5.output) : null,
       questionsCard(row, questions, answers),
       t1 ? registrationCard(t1.output) : null,
