@@ -1216,6 +1216,7 @@
   }
 
   const BASIS_LABEL = { supplied: "your amount", past_spending: "past spending", estimate: "estimate", rule: "rule", adjusted: "adjusted" };
+  const STEP_LABEL = { look_up_past_spending: "Looked up past spending", look_up_lessons: "Looked up lessons", check_draft: "Checked its draft", submit_options: "Submitted", "(no tool)": "Paused" };
   function optionsCard(d) {
     const L = d.limits;
     return h("section", { class: "card", style: "--i:6" },
@@ -1233,6 +1234,8 @@
         h("h3", { class: "form-sub" }, "Gains"), h("ul", { class: "plain" }, o.gains.map((g) => h("li", {}, "✓ ", g))),
         h("h3", { class: "form-sub" }, "Left underfunded"), h("ul", { class: "plain" }, o.underfunded.map((u) => h("li", {}, h("strong", {}, u.item), u.note ? h("div", { class: "why" }, u.note) : null))),
         h("details", {}, h("summary", {}, "Assumptions"), h("ul", { class: "plain" }, o.assumptions.map((a) => h("li", {}, a.text, " ", h("span", { class: "tag" + (a.is_estimate ? " est" : "") }, BASIS_LABEL[a.basis] || a.basis)))))))),
+      d.agent_steps && d.agent_steps.length ? h("details", { class: "agent-steps" }, h("summary", {}, `🤖 How BudgetPilot worked (${d.agent_steps.length} steps it chose)`),
+        h("ol", {}, d.agent_steps.map((x) => h("li", { class: x.ok ? "" : "bad-text" }, h("strong", {}, STEP_LABEL[x.tool] || x.tool), x.input ? ` (${x.input})` : "", ": ", x.result)))) : null,
       d.lessons_considered && d.lessons_considered.length ? h("div", {}, h("h3", { class: "form-sub" }, "🧠 Lessons BudgetPilot looked at"), h("ul", { class: "plain" }, d.lessons_considered.map((l) => h("li", {}, h("span", { class: "q-no" }, `L-${l.id}`), " ", l.lesson, " ", h("span", { class: "tag" }, l.topic))))) : null,
       d.notes_for_reviewer && d.notes_for_reviewer.length ? h("div", {}, h("h3", { class: "form-sub" }, "Notes for the reviewer"), h("ul", { class: "plain" }, d.notes_for_reviewer.map((n) => h("li", {}, n)))) : null);
   }

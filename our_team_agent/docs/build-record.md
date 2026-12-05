@@ -126,7 +126,7 @@ Internal record for the BudgetPilot build (build-agent-from-specs skill). It hol
 | T2 Check input completeness | L2 | T1 record | Completeness assessment → T3 or T4 | D1 | Pending |
 | T3 Request missing details | L2 + L0 answer | T2 findings, T1 record, Keanu's answers | Questions in app; recorded answers → T2 | D2; unavailable → hold | Pending |
 | T4 Compare planned and past spending | L2 | T1 record; spending table; lessons | Comparison → T5 | → T5 | Pending (S1) |
-| T5 Draft budget planning options | L2 + code checks | T4 comparison, funds, priorities, reserve setting, lessons | ≥2 options with assumptions and trade-offs → T6 | → T6 | Pending (Q1) |
+| T5 Draft budget planning options | **L3** (agent loop with the T5 skill; code checks) | T4 comparison, funds, priorities, reserve setting, lessons | ≥2 options with assumptions and trade-offs → T6 | → T6 | Pending (Q1) |
 | T6 Review planning result | L0 (Keanu) | Draft, T1 record, T4 comparison | Outcome + notes + sign-off | D3 | Pending |
 | T7 Revise reviewed planning result | L2 + code checks | Draft, review notes, T1 record | Reviewed result, saved and viewable | → END | Pending |
 
@@ -194,6 +194,38 @@ Internal record for the BudgetPilot build (build-agent-from-specs skill). It hol
 - G7 built 2026-12-04 ("Start G7"); accepted ("Accept G7"). Next: G8 test plan and handoff.
 - Other clubs (2026-12-04): **each club runs its own copy**; club name, categories and rules are settings, not built in. Plans unchanged.
 - Publication status: local; the team uploads with GitHub Desktop.
+
+### T5 Level 3 rebuild (2026-12-04, after the demo)
+- **Why:** Keanu asked for T5 to be both a skill and a Level 3 task.
+- **What changed:** T5 is now an agent loop (`t5agent.ts`). Each turn the model chooses its own next step from four permitted tools:
+  - `look_up_past_spending` (event)
+  - `look_up_lessons` (category)
+  - `check_draft` (runs the skill's checker in code)
+  - `submit_options`
+- **Code keeps every rule:**
+  - Submission is refused until the draft passes `checkOptions`.
+  - The loop is capped at 8 steps and about 110 s, and that counts as one attempt (failures follow the same retry and hold rules).
+  - Code decides which lessons the agent may see.
+  - No tool can approve, spend, or change the reserve or the limit.
+  - The over-limit sign-off is unchanged.
+- **Shown to the treasurer:** the draft saves `agent_steps`. The options card shows "🤖 How BudgetPilot worked", with the steps the agent chose. "Lessons BudgetPilot looked at" now lists only the lessons it actually looked up.
+- **Tests:** `tests/t5agent.test.ts` (3 tests: only four tools, look-ups record lessons used, submission refused until the draft passes); 50/50 total.
+- **Live (test mode, nothing saved):** "L3 TEST Lunar New Year" with a 10% reserve and a $951.39 limit.
+  - The agent took 7 steps: past spending ×2, lessons ×3 (found L-1 for Food), check_draft (passed), submit_options.
+  - It gave 3 options ($950, $950, $800) with status options_ready.
+  - Usage: 16,525 input and 6,030 output tokens.
+- **Deployed:** agent function v14. Website `?v=l3`.
+- **Note:** settings changed during the demo. `reserve_percent` is 10 (was 30) and `daily_ai_cap` is 40.
+
+### G8 progress (2026-12-04)
+- **Test mode:** already built in both functions. Both answer `GET`, and `dry_run: true` saves nothing. Agent address for the Kit's test buttons: `https://uaultozpzbnppqwpjvuo.supabase.co/functions/v1/agent`.
+- **Test plan:** `runtime/test-plan.md` is missing. Per the skill, cases are not written for the team; they write it on the Kit's test plan page. The cases and `HANDOFF.md` are waiting on it.
+- **GitHub Pages:**
+  - Added `.github/workflows/pages.yml`. It publishes `our_team_agent/site` when the site changes on `main`, and refuses to publish if a secret-looking value is found.
+  - The site uses relative paths and hash routes, so it works under `/BUS4498_Team_Build/`.
+  - Not published yet: the team pushes with GitHub Desktop and sets Settings → Pages → Source to "GitHub Actions".
+- **`sheet` v6:** `https://keanuwidjaja.github.io` is now an allowed return address for "Connect Google".
+- **Handoff:** `docs/development-handoff.md` written.
 
 ### G7 evidence (2026-12-04)
 - **Migration `g7_lessons`:**
@@ -350,6 +382,8 @@ Internal record for the BudgetPilot build (build-agent-from-specs skill). It hol
 | G7 migration | Post-event reviews, lessons, expiry job | `our_team_agent/supabase/migrations/20261204000008_g7_lessons.sql` | No secrets | Same | Applied; local file |
 | Agent function (G7) | post_event action, lessons in T5 | `our_team_agent/supabase/functions/agent/` (+ `lessons.ts`) | No secrets | Same | Deployed v13; local files match |
 | Lessons tests | Post-event parsing, lesson checks, read-back | `our_team_agent/tests/lessons.test.ts` | Made-up data only | Same | Local; 47/47 total |
+| T5 agent loop | Level 3 T5: tools, loop, steps shown | `our_team_agent/supabase/functions/agent/t5agent.ts`, `index.ts`, `site/` | No secrets | Keanu asked 2026-12-04 | Deployed v14; tested in test mode |
+| T5 agent tests | Tool permissions and submission check | `our_team_agent/tests/t5agent.test.ts` | Made-up data only | Same | Local; 50/50 total |
 | Website G7 | After-the-event card, Lessons in Settings, sign-out and ended-sign-in fixes | `our_team_agent/site/` | Publishable key only | Same | Local; checked live (`?v=g7b`) |
 
 ## Context and output-template inventory

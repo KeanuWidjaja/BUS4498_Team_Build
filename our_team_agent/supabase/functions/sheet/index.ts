@@ -26,11 +26,12 @@ const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const REDIRECT_URI = `${SUPABASE_URL}/functions/v1/sheet/callback`;
 const CLIENT_ID = Deno.env.get("GOOGLE_CLIENT_ID") ?? "";
 const CLIENT_SECRET = Deno.env.get("GOOGLE_CLIENT_SECRET") ?? "";
-// Where the website may live. Local preview always; the GitHub Pages address is added in
-// Group 8 as the SITE_ORIGINS secret (comma-separated origins).
+// Where the website may live: local preview and the GitHub Pages address (Group 8). More can be
+// added with the SITE_ORIGINS setting (comma-separated origins).
 const ALLOWED_ORIGINS = new Set([
   "http://localhost:5500",
   "http://127.0.0.1:5500",
+  "https://keanuwidjaja.github.io",
   ...(Deno.env.get("SITE_ORIGINS") ?? "").split(",").map((s) => s.trim()).filter(Boolean),
 ]);
 

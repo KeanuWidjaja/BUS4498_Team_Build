@@ -382,3 +382,7 @@ label.check { display: flex; gap: 8px; align-items: center; margin: 8px 0; font-
 .good-banner strong { color: var(--good); }
 .card form .actions { margin-top: 12px; }
 .lessons li .reg-head { gap: 8px; flex-wrap: wrap; }
+
+/* Level 3 T5: the agent's steps */
+.agent-steps { margin-top: 12px; }
+.agent-steps ol { margin: 8px 0 0 18px; padding: 0; display: grid; gap: 4px; font-size: .92em; }

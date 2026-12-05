@@ -105,7 +105,7 @@ export type Option = {
   over_limit: boolean; over_funds: boolean; shortfall_cents: number; needs_treasurer_signoff: boolean;
   assumptions: { text: string; basis: string; is_estimate: boolean }[]; gains: string[]; underfunded: { item: string; note: string }[];
 };
-export type Draft = { limits: Limits; options: Option[]; notes_for_reviewer: string[]; needs_signoff: boolean; lessons_considered?: { id: number; lesson: string; topic: string }[] };
+export type Draft = { limits: Limits; options: Option[]; notes_for_reviewer: string[]; needs_signoff: boolean; lessons_considered?: { id: number; lesson: string; topic: string }[]; agent_steps?: { tool: string; input: string; result: string; ok: boolean }[] };
 
 const BANNED = /\brecommend|\bbest option\b|\bshould (choose|pick|go with|select)\b|\bguarantee|\bdefinitely\b/i;
 // Notes for the reviewer may quote words like "recommended" (for example from an ignored

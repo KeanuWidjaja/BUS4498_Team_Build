@@ -2,6 +2,8 @@
 //
 // Group 1: readiness, off switch, test mode skeleton.
 // Group 3: a new planning request runs T1 (register inputs) then T2 (completeness check).
+// Group 5+: T5 runs as a Level 3 agent loop (t5agent.ts): the model picks its own tool steps;
+//          code checks every draft and refuses submission until it passes.
 // Group 4: when details are missing, T3 drafts one question per gap; answers start a new input
 //          version, and T1/T2 run again on the form plus every answer so far.
 //
@@ -30,6 +32,7 @@ import {
   type PlanningForm, type Confirmation, type LatestRead, type Registration, type Assessment, type Answer,
 } from "./planning.ts";
 import { readPostEvent, lessonPrompt, checkLesson, relevantLessons, lessonsBlock, LESSON_SCHEMA, type Lesson } from "./lessons.ts";
+import { T5_TOOLS, t5AgentPrompt, runTool, MAX_STEPS, type Step } from "./t5agent.ts";
 import { comparePast, limits, t5Prompt, checkOptions, applyReview, T5_SCHEMA, type Comparison, type Draft, type PastEvent, type AmountEdit } from "./options.ts";
 
 const CORS = {
@@ -161,6 +164,63 @@ async function callModel(model: string, system: string, user: string, schema: un
   }
 }
 
+// ---------------- T5 agent loop (Level 3) ----------------
+function apiError(err: unknown): Error {
+  if (err instanceof Anthropic.APIConnectionError) return new Retryable("The AI service didn't answer in time.");
+  if (err instanceof Anthropic.RateLimitError) return new Retryable("The AI service is busy (rate limit).");
+  if (err instanceof Anthropic.AuthenticationError) return new Final("The AI key was refused. Check ANTHROPIC_API_KEY in Supabase secrets.");
+  if (err instanceof Anthropic.APIError && typeof err.status === "number" && err.status >= 500) return new Retryable(`The AI service had a temporary problem (${err.status}).`);
+  if (err instanceof Anthropic.APIError) return new Final(`The AI service refused the request (${err.status ?? "?"}): ${err.message}`);
+  return err as Error;
+}
+
+// The model chooses its next step (a tool) each turn; code runs the tool and answers. Ends when a
+// submission passes the checker, or fails (retryable) after MAX_STEPS turns or ~110 s.
+async function runT5Loop(model: string, system: string, user: string, ctx: Parameters<typeof runTool>[2], steps: Step[]): Promise<{ data: unknown; usage: Usage }> {
+  const anthropic = ai();
+  if (!anthropic) throw new Final("The AI key isn't set up yet (ANTHROPIC_API_KEY in Supabase secrets).");
+  const usage: Usage = { model, input_tokens: 0, output_tokens: 0 };
+  const messages: Anthropic.MessageParam[] = [{ role: "user", content: user }];
+  const deadline = Date.now() + 110_000;
+  for (let turn = 1; turn <= MAX_STEPS; turn++) {
+    const left = deadline - Date.now();
+    if (left < 5_000) break;
+    let res: Anthropic.Message;
+    try {
+      res = await anthropic.messages.create({
+        model, max_tokens: 8000, system, messages,
+        tools: T5_TOOLS as unknown as Anthropic.Tool[],
+        // deno-lint-ignore no-explicit-any
+        output_config: { effort: "low" } as any,
+      }, { timeout: Math.min(ATTEMPT_MS, left), maxRetries: 0 });
+    } catch (err) {
+      throw Object.assign(apiError(err), { usage });
+    }
+    usage.input_tokens += res.usage.input_tokens;
+    usage.output_tokens += res.usage.output_tokens;
+    if (res.stop_reason === "refusal") throw Object.assign(new Final("The AI declined this request. It's held for you to look at."), { usage });
+    messages.push({ role: "assistant", content: res.content });
+    const calls = res.content.filter((b) => b.type === "tool_use") as Anthropic.ToolUseBlock[];
+    if (!calls.length) {
+      steps.push({ tool: "(no tool)", input: "", result: "reminded to use the tools and submit", ok: false });
+      messages.push({ role: "user", content: "Continue with the tools. You must finish by calling submit_options with a draft that passes the checker." });
+      continue;
+    }
+    const results: Anthropic.ToolResultBlockParam[] = [];
+    let submitted: unknown = null;
+    for (const c of calls.slice(0, 6)) {
+      const r = runTool(c.name, (c.input ?? {}) as Record<string, unknown>, ctx);
+      steps.push(r.step);
+      results.push({ type: "tool_result", tool_use_id: c.id, content: r.content, is_error: r.isError });
+      if (r.draft) submitted = c.input;
+    }
+    for (const c of calls.slice(6)) results.push({ type: "tool_result", tool_use_id: c.id, content: "Skipped: at most 6 tool calls per step.", is_error: true });
+    if (submitted) return { data: submitted, usage };
+    messages.push({ role: "user", content: results });
+  }
+  throw Object.assign(new Retryable(`The drafting agent didn't submit options that pass the checks within ${MAX_STEPS} steps.`), { usage });
+}
+
 // ---------------- the workflow ----------------
 type RunState = {
   dryRun: boolean;
@@ -198,14 +258,14 @@ async function priorRuns(st: RunState, requestId: string | null, task: string) {
 
 // Runs one task attempt with the spec's retry rules. Returns the parsed AI data, or a reply to send.
 async function attempt(st: RunState, requestId: string | null, task: "T1" | "T2" | "T3" | "T5", system: string, user: string, schema: unknown, image: Anthropic.ImageBlockParam | null,
-  check?: (data: unknown) => string | null)
+  check?: (data: unknown) => string | null, runner?: () => Promise<{ data: unknown; usage: Usage }>)
   : Promise<{ data: unknown; ms: number; usage: Usage } | { stop: Response }> {
   const prior = await priorRuns(st, requestId, task);
   const n = prior.attempts + 1;
   if (n > MAX_ATTEMPTS) return { stop: await fail(st, requestId, task, `${task} already used all ${MAX_ATTEMPTS} attempts.`) };
   const t0 = Date.now();
   try {
-    const out = await callModel(st.model, system, user, schema, image);
+    const out = runner ? await runner() : await callModel(st.model, system, user, schema, image);
     const problem = check ? check(out.data) : null;
     if (problem) throw Object.assign(new Retryable(problem), { usage: out.usage });
     addUsage(st, out.usage);
@@ -385,18 +445,23 @@ async function optionsStep(st: RunState, requestId: string | null, settings: Rec
     }
     const { data: lastReview } = requestId ? await db.from("reviews").select("notes").eq("request_id", requestId).eq("outcome", "corrections").order("id", { ascending: false }).limit(1).maybeSingle() : { data: null };
     const { data: allLessons } = await db.from("lessons").select("id, lesson, topic, created_at, expires_at, active").eq("active", true).order("id", { ascending: false }).limit(100);
+    // Code still decides which lessons the agent may see (active, unexpired, relevant, at most 10).
     const useLessons = relevantLessons((allLessons ?? []) as Lesson[], registration);
-    st.checked.push(`lessons: ${useLessons.length} relevant of ${(allLessons ?? []).length} active`);
-    const p = t5Prompt(registration, comparison, lim, String(settings.budget_rules ?? ""), lastReview?.notes ?? "", lessonsBlock(useLessons));
+    st.checked.push(`lessons available to the agent: ${useLessons.length} of ${(allLessons ?? []).length} active`);
+    const p = t5AgentPrompt(registration, lim, String(settings.budget_rules ?? ""), lastReview?.notes ?? "");
+    const steps: Step[] = [];
+    const used = new Set<number>();
     let checked: Draft | null = null;
     const r = await attempt(st, requestId, "T5", p.system, p.user, T5_SCHEMA, null, (data) => {
       const c = checkOptions(data, registration, lim);
       checked = c.draft;
       return c.problems.length ? `The drafted options didn't pass the check: ${c.problems.slice(0, 6).join("; ")}.` : null;
-    });
+    }, () => runT5Loop(st.model, p.system, p.user, { reg: registration, cmp: comparison, lim, lessons: useLessons, used }, steps));
     if ("stop" in r) return r.stop;
     draft = checked as unknown as Draft;
-    draft.lessons_considered = useLessons.map((l) => ({ id: l.id, lesson: l.lesson, topic: l.topic }));
+    draft.lessons_considered = useLessons.filter((l) => used.has(l.id)).map((l) => ({ id: l.id, lesson: l.lesson, topic: l.topic }));
+    draft.agent_steps = steps;
+    st.checked.push(`T5 agent took ${steps.length} steps: ${steps.map((x) => x.tool).join(" → ")}`);
     await saveRun(st, requestId, { task: "T5", attempt: t5Prior.attempts + 1, status: "completed", output: draft, model: st.model, input_tokens: r.usage.input_tokens, output_tokens: r.usage.output_tokens, ms: r.ms });
   }
   extra.draft = draft;
